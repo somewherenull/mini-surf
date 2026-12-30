@@ -2,6 +2,7 @@
 // Bạn có thể chỉnh sửa trực tiếp file này cạnh mini-surf.exe mà không cần build lại!
 (function () {
   if (window !== window.top) return;
+  if (location.hostname === "minisurf.localhost") return;
   if (window.__MINI_SURF_LOADED) return;
   window.__MINI_SURF_LOADED = true;
 
@@ -143,6 +144,7 @@
     }
     if (typeof next.auto_scroll === "boolean") {
       state.autoScroll = next.auto_scroll;
+      syncAutoScrollLoops();
     }
     if (typeof next.feed_scroll_speed === "number") {
       state.feedSpeed = next.feed_scroll_speed;
@@ -153,6 +155,7 @@
     const wasHiddenMedia = state.curtainActive || (state.dimmed && state.dimOpacity === 0);
     if (typeof next.curtain_active === "boolean") {
       state.curtainActive = next.curtain_active;
+      syncAutoScrollLoops();
     }
     if (typeof next.dimmed === "boolean") {
       state.dimmed = next.dimmed;
@@ -172,6 +175,7 @@
       state.lastHref = location.href;
       postIpc({ cmd: "url_changed", url: location.href });
       applyCompactCss();
+      syncAutoScrollLoops();
     }
   }
   const origPush = history.pushState;
@@ -200,7 +204,27 @@
   }
 
   // --- Clean Full-Bleed Compact CSS (strips Facebook blue banner & YouTube chrome) ---
+  let lastCompactKey = "";
   function applyCompactCss() {
+    const compactKey =
+      (state.compact ? "1" : "0") +
+      "|" +
+      location.hostname +
+      "|" +
+      (location.pathname.startsWith("/reel")
+        ? "reel"
+        : location.pathname.startsWith("/shorts")
+          ? "shorts"
+          : location.pathname.startsWith("/explore")
+            ? "explore"
+            : location.pathname.startsWith("/login")
+              ? "login"
+              : "other") +
+      "|" +
+      (window.innerWidth <= 560 ? "narrow" : "wide");
+    if (compactKey === lastCompactKey) return;
+    lastCompactKey = compactKey;
+
     if (!state.compact) {
       injectStyle("mini-surf-compact-css", "");
       return;
@@ -436,7 +460,7 @@
           display: none !important;
         }
       `;
-      if (location.pathname.startsWith("/shorts") || window.innerWidth <= 560) {
+      if (location.pathname.startsWith("/shorts")) {
         css += `
           html, body {
             overflow-x: hidden !important;
@@ -524,6 +548,23 @@
           .metadata-container.ytd-reel-player-overlay-renderer:hover,
           ytd-reel-player-header-renderer:hover {
             opacity: 1 !important;
+          }
+        `;
+      } else {
+        css += `
+          html, body {
+            overflow-x: hidden !important;
+          }
+          @media (max-width: 680px) {
+            ytd-mini-guide-renderer {
+              display: none !important;
+              width: 0 !important;
+            }
+            ytd-page-manager {
+              margin-left: 0 !important;
+              max-width: 100vw !important;
+              overflow-x: hidden !important;
+            }
           }
         `;
       }
@@ -905,12 +946,16 @@
   );
 
   let lastFrameTs = 0;
+  let feedRafId = 0;
+  let shortTimerId = 0;
+
   function tickFeedAutoScroll(ts) {
-    requestAnimationFrame(tickFeedAutoScroll);
+    feedRafId = 0;
     if (!state.autoScroll || state.curtainActive || isShortVideoMode()) {
-      lastFrameTs = ts;
+      lastFrameTs = 0;
       return;
     }
+    feedRafId = requestAnimationFrame(tickFeedAutoScroll);
     if (Date.now() - state.lastUserScrollAt < 3200) {
       lastFrameTs = ts;
       return;
@@ -933,6 +978,31 @@
       window.scrollBy(0, pxPerSec * dt);
     }
     lastFrameTs = ts;
+  }
+
+  function syncAutoScrollLoops() {
+    const active = state.autoScroll && !state.curtainActive;
+    const shortMode = isShortVideoMode();
+
+    if (active && shortMode) {
+      if (!shortTimerId) {
+        shortTimerId = setInterval(tickShortAutoScroll, 320);
+      }
+    } else if (shortTimerId) {
+      clearInterval(shortTimerId);
+      shortTimerId = 0;
+    }
+
+    if (active && !shortMode) {
+      if (!feedRafId) {
+        lastFrameTs = 0;
+        feedRafId = requestAnimationFrame(tickFeedAutoScroll);
+      }
+    } else if (feedRafId) {
+      cancelAnimationFrame(feedRafId);
+      feedRafId = 0;
+      lastFrameTs = 0;
+    }
   }
 
   // --- AdBlock Helpers ---
@@ -1377,12 +1447,13 @@
   }
 
   function sweep() {
+    if (document.hidden || state.curtainActive || state.dimmed) return;
     notifyUrlIfChanged();
     applyCompactCss();
     const host = location.hostname;
     if (host.includes("facebook.com")) {
-      optimizeFacebookReelsLayout();
       if (state.adblock) sweepFacebook();
+      else optimizeFacebookReelsLayout();
       return;
     }
     if (host.includes("tiktok.com")) {
@@ -1396,16 +1467,54 @@
   }
 
   let timer = null;
-  function scheduleSweep() {
-    // Run Reels layout immediately (zero delay) so it finishes before first visible frame!
-    if (location.hostname.includes("facebook.com") && location.pathname.startsWith("/reel")) {
-      optimizeFacebookReelsLayout();
+  let reelsRafId = 0;
+  let lastReelsOptAt = 0;
+
+  function scheduleSweep(mutations) {
+    if (document.hidden || state.curtainActive || state.dimmed) return;
+
+    // Ignore mutations with no newly added elements or mutations inside our own HUD
+    if (Array.isArray(mutations)) {
+      let hasRelevantAdd = false;
+      for (let i = 0; i < mutations.length; i++) {
+        const m = mutations[i];
+        if (!m.addedNodes || m.addedNodes.length === 0) continue;
+        const t = m.target;
+        if (t && (t.id === "mini-surf-hud-host" || (t.closest && t.closest("#mini-surf-hud-host")))) {
+          continue;
+        }
+        hasRelevantAdd = true;
+        break;
+      }
+      if (!hasRelevantAdd) return;
     }
+
+    // Throttle Reels layout optimization so it NEVER thrashes layout synchronously on every DOM mutation
+    if (location.hostname.includes("facebook.com") && location.pathname.startsWith("/reel")) {
+      const ready = document.documentElement.getAttribute("data-ms-reels-ready") === "1";
+      const now = Date.now();
+      if (!ready) {
+        if (!reelsRafId) {
+          reelsRafId = requestAnimationFrame(() => {
+            reelsRafId = 0;
+            lastReelsOptAt = Date.now();
+            optimizeFacebookReelsLayout();
+          });
+        }
+      } else if (now - lastReelsOptAt >= 420 && !reelsRafId) {
+        reelsRafId = requestAnimationFrame(() => {
+          reelsRafId = 0;
+          lastReelsOptAt = Date.now();
+          optimizeFacebookReelsLayout();
+        });
+      }
+    }
+
     if (timer) return;
     timer = setTimeout(() => {
       timer = null;
       sweep();
-    }, 220);
+    }, 450);
   }
 
   // Apply saved volume once when a new <video>/<audio> starts playing, and sync two-way when user drags page slider!
@@ -1502,9 +1611,8 @@
       const obs = new MutationObserver(scheduleSweep);
       obs.observe(target, { childList: true, subtree: true });
     }
-    setInterval(sweep, 1600);
-    setInterval(tickShortAutoScroll, 260);
-    requestAnimationFrame(tickFeedAutoScroll);
+    setInterval(sweep, 3200);
+    syncAutoScrollLoops();
   }
 
   if (document.readyState === "loading") {

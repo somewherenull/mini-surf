@@ -1,0 +1,1368 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mini-Surf</title>
+  <style>
+    :root {
+      --bg: #0f1116;
+      --surface: #161922;
+      --surface-2: #1c202c;
+      --surface-hover: #222736;
+      --border: #262c3a;
+      --border-strong: #343c4f;
+      --text: #eef1f7;
+      --text-muted: #98a2b3;
+      --text-dim: #667085;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --primary-soft: rgba(59, 130, 246, 0.16);
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.16);
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 14px;
+      line-height: 1.45;
+      overflow: hidden;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Sticky Draggable Header */
+    .topbar {
+      height: 46px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 10px 0 12px;
+      background: #12151d;
+      border-bottom: 1px solid var(--border);
+      cursor: grab;
+    }
+    .topbar:active { cursor: grabbing; }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      flex-shrink: 0;
+    }
+    .brand-badge {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--primary-soft);
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      color: #60a5fa;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .brand-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+
+    .tabs {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 2px;
+      gap: 2px;
+    }
+    .tab-btn {
+      border: 0;
+      background: transparent;
+      color: var(--text-muted);
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+      font-family: var(--font-ui);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .tab-btn:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.05);
+    }
+    .tab-btn.active {
+      background: var(--primary);
+      color: #ffffff;
+    }
+
+    .win-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .icon-btn {
+      width: 28px;
+      height: 28px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+    }
+    .icon-btn:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .icon-btn.danger:hover {
+      background: var(--red-soft);
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+    .icon-btn:focus-visible,
+    .tab-btn:focus-visible,
+    .btn:focus-visible,
+    .plat-card:focus-visible,
+    .chip-btn:focus-visible,
+    .seg-btn:focus-visible,
+    .switch:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+
+    /* Main Scroll Area */
+    .content {
+      flex: 1;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 14px;
+      overscroll-behavior: contain;
+    }
+    .content::-webkit-scrollbar { width: 5px; }
+    .content::-webkit-scrollbar-track { background: transparent; }
+    .content::-webkit-scrollbar-thumb {
+      background: rgba(152, 162, 179, 0.25);
+      border-radius: 99px;
+    }
+
+    .container {
+      max-width: 640px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .view { display: none; flex-direction: column; gap: 14px; }
+    .view.active { display: flex; }
+
+    /* URL Input Bar */
+    .url-bar {
+      display: flex;
+      gap: 8px;
+    }
+    .url-input {
+      flex: 1;
+      min-width: 0;
+      height: 38px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .url-input::placeholder { color: var(--text-dim); font-family: var(--font-ui); }
+    .url-input:focus {
+      border-color: var(--primary);
+      background: var(--surface-2);
+    }
+
+    .btn {
+      height: 38px;
+      padding: 0 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+    .btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+    .btn-primary:hover {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+    }
+    .btn-sm {
+      height: 32px;
+      padding: 0 11px;
+      font-size: 12.5px;
+    }
+
+    /* Bordered Panel */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      background: rgba(255, 255, 255, 0.02);
+      border-bottom: 1px solid var(--border);
+    }
+    .panel-title {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+    }
+    .panel-body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Resume Card */
+    .resume-card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+    .resume-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--primary-soft);
+      color: #60a5fa;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .resume-info {
+      flex: 1;
+      min-width: 0;
+    }
+    .resume-label {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+    .resume-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .resume-url {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Platform Quick Launch Grid */
+    .plat-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (min-width: 480px) {
+      .plat-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+    .plat-card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease, transform 100ms ease;
+    }
+    .plat-card:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+    .plat-card:active { transform: scale(0.98); }
+    .plat-ico {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, 0.06);
+      color: #ffffff;
+    }
+    .plat-meta {
+      min-width: 0;
+      flex: 1;
+    }
+    .plat-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+      line-height: 1.25;
+    }
+    .plat-kbd {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-dim);
+      margin-top: 2px;
+    }
+
+    /* Quick Toggles on Home */
+    .chip-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .chip-btn {
+      height: 38px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-muted);
+      font-family: var(--font-ui);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
+    }
+    .chip-btn:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+    .chip-btn.on {
+      background: var(--primary-soft);
+      border-color: rgba(59, 130, 246, 0.45);
+      color: #dbeafe;
+    }
+    .chip-btn.warn {
+      background: var(--amber-soft);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+    }
+    .chip-pill {
+      margin-left: auto;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--green);
+    }
+    .chip-dot {
+      margin-left: auto;
+      width: 7px;
+      height: 7px;
+      border-radius: 99px;
+      background: #475569;
+      flex-shrink: 0;
+    }
+    .chip-btn.on .chip-dot { background: var(--green); }
+    .chip-btn.warn .chip-dot { background: var(--amber); }
+
+    /* Settings Controls */
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 0;
+    }
+    .setting-row + .setting-row {
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    .setting-label {
+      min-width: 0;
+      flex: 1;
+    }
+    .setting-name {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .setting-desc {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .kbd-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+    .count-tag {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: var(--green-soft);
+      color: #86efac;
+    }
+
+    /* Clean Accessible Toggle Switch */
+    .switch {
+      position: relative;
+      width: 42px;
+      height: 24px;
+      border-radius: 99px;
+      border: 1px solid var(--border-strong);
+      background: #232836;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 150ms ease, border-color 150ms ease;
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 99px;
+      background: #cbd5e1;
+      transition: transform 150ms ease, background 150ms ease;
+    }
+    .switch.on {
+      background: var(--primary);
+      border-color: var(--primary);
+    }
+    .switch.on::after {
+      transform: translateX(18px);
+      background: #ffffff;
+    }
+
+    /* Sliders */
+    .slider-block {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 4px 0;
+    }
+    .slider-block + .setting-row,
+    .setting-row + .slider-block,
+    .slider-block + .slider-block {
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    .slider-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .slider-val {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: #93c5fd;
+    }
+    .slider-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 99px;
+      background: #272e3f;
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 99px;
+      background: #ffffff;
+      border: 2px solid var(--primary);
+      cursor: pointer;
+    }
+
+    /* Segmented control */
+    .seg {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .seg-btn {
+      border: 0;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-family: var(--font-ui);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 130ms ease, color 130ms ease;
+    }
+    .seg-btn.active {
+      background: var(--primary);
+      color: #ffffff;
+    }
+
+    .actions-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    .actions-row .btn { flex: 1; min-width: 130px; }
+
+    /* Shortcut table */
+    .shortcut-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 6px 10px;
+    }
+    .sc-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .sc-key {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .hint-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+    .hint-bar code {
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+    }
+
+    /* Stealth Terminal Curtain (works on Welcome too!) */
+    .curtain {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: #18181b;
+      color: #d4d4d8;
+      display: none;
+      flex-direction: column;
+      font-family: var(--font-mono);
+    }
+    .curtain.active { display: flex; }
+    .c-tabs {
+      height: 34px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      border-bottom: 1px solid #27272a;
+      font-family: var(--font-ui);
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      color: #71717a;
+      background: #141417;
+    }
+    .c-tab-active {
+      color: #e4e4e7;
+      border-bottom: 1.5px solid #3b82f6;
+      height: 34px;
+      display: inline-flex;
+      align-items: center;
+    }
+    .c-body {
+      flex: 1;
+      padding: 14px 16px;
+      font-size: 12px;
+      line-height: 1.7;
+      overflow: hidden;
+      color: #a1a1aa;
+    }
+    .c-dim { color: #52525b; }
+    .c-ok { color: #4ade80; }
+    .c-info { color: #60a5fa; }
+    .c-cmd { color: #e4e4e7; }
+    .c-cursor {
+      display: inline-block;
+      width: 7px;
+      height: 14px;
+      background: #a1a1aa;
+      vertical-align: -2px;
+      animation: blink 1.1s steps(1) infinite;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+
+    @media (max-width: 340px) {
+      .brand-name { display: none; }
+      .content { padding: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar" id="topbar" title="Kéo thanh này để di chuyển cửa sổ">
+      <div class="brand">
+        <span class="brand-badge">&gt;_</span>
+        <span class="brand-name">Mini-Surf</span>
+      </div>
+
+      <nav class="tabs" aria-label="Điều hướng chính">
+        <button class="tab-btn active" id="tabHome" type="button">Trang chủ</button>
+        <button class="tab-btn" id="tabSettings" type="button">Cài đặt</button>
+      </nav>
+
+      <div class="win-actions">
+        <button class="icon-btn" id="btnTopCurtain" type="button" title="Màn che Terminal (Alt+W)" aria-label="Bật màn che Terminal">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        </button>
+        <button class="icon-btn" id="btnTopHide" type="button" title="Ẩn vào khay hệ thống (Alt+Q)" aria-label="Ẩn cửa sổ">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <button class="icon-btn danger" id="btnTopQuit" type="button" title="Thoát ứng dụng" aria-label="Thoát ứng dụng">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="container">
+        <!-- HOME / WELCOME VIEW -->
+        <section class="view active" id="viewHome">
+          <form class="url-bar" id="urlForm">
+            <input class="url-input" id="urlInput" type="text" placeholder="Nhập địa chỉ web hoặc dán link rồi Enter..." autocomplete="off" spellcheck="false" />
+            <button class="btn btn-primary" type="submit">Mở</button>
+          </form>
+
+          <div class="resume-card" id="resumeCard">
+            <div class="resume-icon" id="resumeIcon"></div>
+            <div class="resume-info">
+              <div class="resume-label">Xem gần nhất</div>
+              <div class="resume-title" id="resumeTitle">Facebook Reels</div>
+              <div class="resume-url" id="resumeUrl">facebook.com/reel</div>
+            </div>
+            <button class="btn btn-primary btn-sm" id="btnResume" type="button">Tiếp tục</button>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <span class="panel-title">Chọn nhanh nền tảng</span>
+              <span style="font-size:12px;color:var(--text-dim)">Đang xem bấm <code style="font-family:var(--font-mono);color:var(--text-muted)">Alt+H</code> để về đây</span>
+            </div>
+            <div class="panel-body">
+              <div class="plat-grid" id="platGrid"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <span class="panel-title">Bật nhanh trước khi xem</span>
+              <button class="btn btn-sm" id="btnGoSettings" type="button" style="height:26px;padding:0 9px;font-size:12px;">Tất cả cài đặt →</button>
+            </div>
+            <div class="panel-body">
+              <div class="chip-grid">
+                <button class="chip-btn" id="chipAutoScroll" type="button">
+                  <span>Tự cuộn</span>
+                  <span class="chip-dot"></span>
+                </button>
+                <button class="chip-btn" id="chipAdblock" type="button">
+                  <span>Chặn QC</span>
+                  <span class="chip-pill" id="homeAdCount">0</span>
+                </button>
+                <button class="chip-btn" id="chipLowColor" type="button">
+                  <span>Dịu màu</span>
+                  <span class="chip-dot"></span>
+                </button>
+                <button class="chip-btn" id="chipMute" type="button">
+                  <span id="chipMuteText">Âm thanh</span>
+                  <span class="chip-dot"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="hint-bar">
+            <span><code>Alt+H</code> Về trang chủ</span>
+            <span><code>Alt+C</code> Bảng nhanh</span>
+            <span><code>Alt+W</code> Màn che</span>
+            <span><code>Alt+Q</code> Ẩn/Hiện</span>
+          </div>
+        </section>
+
+        <!-- SETTINGS VIEW -->
+        <section class="view" id="viewSettings">
+          <div class="panel">
+            <div class="panel-head">
+              <span class="panel-title">Âm thanh &amp; Xem video</span>
+            </div>
+            <div class="panel-body">
+              <div class="slider-block">
+                <div class="slider-head">
+                  <span class="setting-name">Âm lượng mặc định <span class="kbd-tag">Alt+- / =</span></span>
+                  <span class="slider-val" id="valVolume">70%</span>
+                </div>
+                <div class="slider-controls">
+                  <input id="rngVolume" type="range" min="0" max="100" step="5" value="70" />
+                  <button class="btn btn-sm" id="btnSetMute" type="button">Tắt tiếng</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label">
+                  <div class="setting-name">Tự cuộn thông minh <span class="kbd-tag">Alt+S</span></div>
+                  <div class="setting-desc">Tự qua clip Reels / Shorts / TikTok hoặc cuộn Feed</div>
+                </div>
+                <button class="switch" id="swAutoScroll" type="button" role="switch" aria-checked="false" aria-label="Bật tự cuộn"></button>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label">
+                  <div class="setting-name">Tốc độ cuộn Feed</div>
+                  <div class="setting-desc">Áp dụng khi xem Facebook Feed hoặc Threads</div>
+                </div>
+                <div class="seg" id="segSpeed">
+                  <button class="seg-btn" data-speed="1" type="button">Chậm</button>
+                  <button class="seg-btn" data-speed="2" type="button">Vừa</button>
+                  <button class="seg-btn" data-speed="3" type="button">Nhanh</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label">
+                  <div class="setting-name">Chặn quảng cáo 3 lớp <span class="count-tag" id="setAdCount">0 đã chặn</span></div>
+                  <div class="setting-desc">Lọc mạng WebView2 + ẩn bài tài trợ &amp; tự bỏ qua QC</div>
+                </div>
+                <button class="switch" id="swAdblock" type="button" role="switch" aria-checked="true" aria-label="Bật chặn quảng cáo"></button>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label">
+                  <div class="setting-name">Gọn giao diện video</div>
+                  <div class="setting-desc">Ẩn thanh tiêu đề, nút thừa trên Reels / Shorts / TikTok</div>
+                </div>
+                <button class="switch" id="swCompact" type="button" role="switch" aria-checked="true" aria-label="Bật chế độ gọn"></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <span class="panel-title">Hiển thị &amp; Cửa sổ</span>
+            </div>
+            <div class="panel-body">
+              <div class="slider-block">
+                <div class="slider-head">
+                  <span class="setting-name">Độ rõ cửa sổ <span class="kbd-tag">Alt+[ / ]</span></span>
+                  <span class="slider-val" id="valOpacity">100%</span>
+                </div>
+                <input id="rngOpacity" type="range" min="25" max="100" step="5" value="100" />
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label">
+                  <div class="setting-name">Tự mờ khi rời chuột</div>
+                  <div class="setting-desc">Giảm độ rõ hoặc tàng hình khi chuột ra ngoài cửa sổ</div>
+                </div>
+                <button class="switch" id="swAutoDim" type="button" role="switch" aria-checked="false" aria-label="Bật tự mờ khi rời chuột"></button>
+              </div>
+
+              <div class="slider-block">
+                <div class="slider-head">
+                  <span class="setting-name">Mức mờ khi rời chuột</span>
+                  <span class="slider-val" id="valDimOpacity">Ẩn</span>
+                </div>
+                <input id="rngDimOpacity" type="range" min="0" max="50" step="5" value="0" />
+              </div>
+
+              <div class="slider-block">
+                <div class="slider-head">
+                  <span class="setting-name">Thu phóng trang xem</span>
+                  <span class="slider-val" id="valZoom">85%</span>
+                </div>
+                <div class="slider-controls">
+                  <input id="rngZoom" type="range" min="55" max="130" step="5" value="85" />
+                  <button class="btn btn-sm" id="btnResetZoom" type="button">Mặc định</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label">
+                  <div class="setting-name">Dịu màu giảm chói <span class="kbd-tag">Alt+G</span></div>
+                  <div class="setting-desc">Hạ độ rực màu video để hòa với nền IDE tối</div>
+                </div>
+                <button class="switch" id="swLowColor" type="button" role="switch" aria-checked="false" aria-label="Bật dịu màu"></button>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label">
+                  <div class="setting-name">Luôn ghim trên cùng</div>
+                  <div class="setting-desc">Giữ cửa sổ nổi trên các ứng dụng khác</div>
+                </div>
+                <button class="switch" id="swPin" type="button" role="switch" aria-checked="true" aria-label="Bật ghim trên cùng"></button>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label">
+                  <div class="setting-name">Ẩn icon trên Taskbar</div>
+                  <div class="setting-desc">Chỉ hiển thị biểu tượng nhỏ ở khay hệ thống</div>
+                </div>
+                <button class="switch" id="swTaskbar" type="button" role="switch" aria-checked="true" aria-label="Ẩn icon Taskbar"></button>
+              </div>
+
+              <div class="actions-row">
+                <button class="btn btn-sm" id="btnCenter" type="button">Đưa cửa sổ về giữa màn hình</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <span class="panel-title">Kín đáo &amp; Khởi động</span>
+            </div>
+            <div class="panel-body">
+              <div class="setting-row">
+                <div class="setting-label">
+                  <div class="setting-name">Tự che Terminal khi rời chuột</div>
+                  <div class="setting-desc">Phủ giao diện Terminal giả lập &amp; tự dừng video khi rời chuột</div>
+                </div>
+                <button class="switch" id="swStealth" type="button" role="switch" aria-checked="false" aria-label="Bật tự che khi rời"></button>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label">
+                  <div class="setting-name">Mở trang Welcome khi khởi động</div>
+                  <div class="setting-desc">Nhẹ máy lúc mở app; tắt để vào thẳng trang xem gần nhất</div>
+                </div>
+                <button class="switch" id="swOpenWelcome" type="button" role="switch" aria-checked="true" aria-label="Mở Welcome khi khởi động"></button>
+              </div>
+
+              <div class="actions-row">
+                <button class="btn btn-sm" id="btnCurtainNow" type="button">Bật màn che Terminal ngay (Alt+W)</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <span class="panel-title">Phím tắt toàn cục</span>
+            </div>
+            <div class="panel-body">
+              <div class="shortcut-grid">
+                <div class="sc-item"><span>Về trang chủ</span><span class="sc-key">Alt + H</span></div>
+                <div class="sc-item"><span>Bảng điều khiển</span><span class="sc-key">Alt + C</span></div>
+                <div class="sc-item"><span>Ẩn / Hiện nhanh</span><span class="sc-key">Alt + Q</span></div>
+                <div class="sc-item"><span>Màn che Terminal</span><span class="sc-key">Alt + W</span></div>
+                <div class="sc-item"><span>Tự cuộn</span><span class="sc-key">Alt + S</span></div>
+                <div class="sc-item"><span>Tắt / Bật tiếng</span><span class="sc-key">Alt + M</span></div>
+                <div class="sc-item"><span>Âm lượng</span><span class="sc-key">Alt + - / =</span></div>
+                <div class="sc-item"><span>Độ rõ cửa sổ</span><span class="sc-key">Alt + [ / ]</span></div>
+                <div class="sc-item"><span>Dịu màu</span><span class="sc-key">Alt + G</span></div>
+                <div class="sc-item"><span>Đổi nền tảng</span><span class="sc-key">Alt + 1..6</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Stealth Terminal Curtain -->
+  <div class="curtain" id="curtain" title="Click để đóng màn che (Alt+W)">
+    <div class="c-tabs">
+      <span>PROBLEMS</span>
+      <span>OUTPUT</span>
+      <span class="c-tab-active">TERMINAL</span>
+      <span>PORTS</span>
+    </div>
+    <div class="c-body">
+      <div class="c-cmd">PS D:\workspace\app&gt; npm run dev</div>
+      <div class="c-dim">&nbsp;</div>
+      <div class="c-info">  VITE v6.2.4  ready in 264 ms</div>
+      <div class="c-dim">  ➜  Local:   http://localhost:5173/</div>
+      <div class="c-dim">  ➜  Network: use --host to expose</div>
+      <div class="c-dim">&nbsp;</div>
+      <div class="c-ok">10:42:11 [vite] hmr update /src/components/TableView.tsx</div>
+      <div class="c-ok">10:44:03 [vite] hmr update /src/hooks/useQueryCache.ts</div>
+      <div class="c-dim">10:46:19 [tsc]  Found 0 errors. Watching for file changes...</div>
+      <div class="c-ok">10:49:52 [vite] page reload src/routes/dashboard.tsx</div>
+      <div class="c-dim">10:52:08 [api]  GET /v2/metrics 200 18ms</div>
+      <div class="c-dim">10:54:41 [api]  GET /v2/health  200  4ms</div>
+      <div class="c-dim">&nbsp;</div>
+      <div class="c-cmd">watching for file changes... <span class="c-cursor"></span></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const init = window.__MINI_SURF_INIT || {};
+      const state = {
+        last_url: init.last_url || "https://www.facebook.com/reel",
+        adblock: init.adblock !== false,
+        ad_count: 0,
+        muted: !!init.muted,
+        volume: typeof init.volume === "number" ? init.volume : 70,
+        pinned: init.pinned !== false,
+        opacity: init.opacity || 100,
+        dim_opacity: typeof init.dim_opacity === "number" ? init.dim_opacity : 0,
+        auto_dim: !!init.auto_dim,
+        low_color: !!init.low_color,
+        compact: init.compact !== false,
+        auto_scroll: !!init.auto_scroll,
+        stealth_peek: !!init.stealth_peek,
+        feed_scroll_speed: init.feed_scroll_speed || 2,
+        skip_taskbar: init.skip_taskbar !== false,
+        open_welcome_on_start: init.open_welcome_on_start !== false,
+        default_zoom: init.zoom || 0.85,
+        curtain_active: false,
+      };
+
+      function send(payload) {
+        try {
+          if (window.ipc && typeof window.ipc.postMessage === "function") {
+            window.ipc.postMessage(JSON.stringify(payload));
+          }
+        } catch (_) {}
+      }
+
+      function formatCount(n) {
+        if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+        return String(n);
+      }
+
+      // Alt + Left-click drag anywhere
+      window.addEventListener("mousedown", (e) => {
+        if (e.button === 0 && e.altKey) {
+          e.preventDefault();
+          send({ cmd: "drag" });
+        }
+      }, true);
+
+      // Drag window from topbar
+      const topbar = document.getElementById("topbar");
+      topbar.addEventListener("mousedown", (e) => {
+        if (e.button !== 0 || e.target.closest("button")) return;
+        e.preventDefault();
+        send({ cmd: "drag" });
+      });
+
+      const PLATFORMS = [
+        {
+          key: "reels",
+          name: "Reels",
+          kbd: "Alt+1",
+          url: "https://www.facebook.com/reel",
+          color: "#f43f5e",
+          svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4.5"/><line x1="3.5" y1="8.5" x2="20.5" y2="8.5"/><line x1="9" y1="3.2" x2="11" y2="8.5"/><line x1="14.5" y1="3.2" x2="16.5" y2="8.5"/><polygon points="10 11.5 16 14.8 10 18" fill="currentColor" stroke="none"/></svg>',
+        },
+        {
+          key: "fb",
+          name: "Facebook",
+          kbd: "Alt+2",
+          url: "https://www.facebook.com/",
+          color: "#3b82f6",
+          svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M14 13.5h2.5l1-4H14v-2c0-1.03 0-2 2-2h1.5V2.14c-.326-.043-1.557-.14-2.857-.14C11.928 2 10 3.657 10 6.7v2.8H7v4h3V22h4v-8.5Z"/></svg>',
+        },
+        {
+          key: "threads",
+          name: "Threads",
+          kbd: "Alt+3",
+          url: "https://www.threads.com/",
+          color: "#e2e8f0",
+          svg: '<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M12.186 24h-.007c-3.581-.024-6.334-1.205-8.184-3.509C2.35 18.44 1.5 15.586 1.472 12.01v-.017c.03-3.579.879-6.43 2.525-8.482C5.845 1.205 8.6.024 12.18 0h.014c2.746.02 5.043.725 6.826 2.098 1.677 1.29 2.858 3.13 3.509 5.467l-2.04.569c-1.104-3.96-3.898-5.984-8.304-6.015-2.91.022-5.11.936-6.54 2.717C4.307 6.504 3.616 8.914 3.59 12c.025 3.086.718 5.496 2.057 7.164 1.43 1.783 3.631 2.698 6.54 2.717 2.623-.02 4.358-.631 5.8-2.045 1.647-1.613 1.618-3.593 1.09-4.798-.31-.71-.873-1.3-1.634-1.75-.192 1.352-.622 2.446-1.284 3.272-.886 1.102-2.14 1.704-3.73 1.79-1.202.065-2.361-.218-3.259-.801-1.063-.689-1.685-1.74-1.752-2.964-.065-1.19.408-2.285 1.33-3.082.88-.76 2.119-1.207 3.583-1.291a13.853 13.853 0 0 1 3.028.196c-.12-.795-.36-1.425-.717-1.878-.47-.595-1.2-.9-2.168-.906h-.036c-.856 0-1.925.252-2.617 1.314l-1.76-1.194C8.404 6.135 10.014 5.5 11.79 5.5h.054c1.618.01 2.915.563 3.857 1.644.892 1.026 1.38 2.482 1.45 4.33.896.462 1.653 1.076 2.244 1.84.88 1.137 1.396 2.627 1.24 4.287-.194 2.066-1.186 3.742-2.948 4.983-1.65 1.163-3.68 1.779-5.501 1.416Zm-.57-8.084c.892-.048 1.56-.343 2.037-.898.488-.568.789-1.404.901-2.502a11.33 11.33 0 0 0-2.356-.176c-1.01.058-1.773.337-2.27.829-.396.392-.587.878-.554 1.408.05.788.786 1.418 2.242 1.339Z"/></svg>',
+        },
+        {
+          key: "shorts",
+          name: "Shorts",
+          kbd: "Alt+4",
+          url: "https://www.youtube.com/shorts",
+          color: "#ef4444",
+          svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M17.77 10.32c-.77-.32-1.2-.5-1.2-.5L18 9.06c1.84-.96 2.53-3.23 1.56-5.06s-3.24-2.53-5.07-1.56L6 6.94c-1.29.68-2.07 2.04-2 3.49.07 1.42.93 2.67 2.22 3.25.03.01 1.2.5 1.2.5L6 14.93c-1.83.97-2.53 3.24-1.56 5.07.97 1.83 3.24 2.53 5.07 1.56l8.5-4.5c1.29-.68 2.06-2.04 1.99-3.49-.07-1.42-.94-2.68-2.23-3.25ZM10 14.65v-5.3L15 12l-5 2.65Z"/></svg>',
+        },
+        {
+          key: "youtube",
+          name: "YouTube",
+          kbd: "Alt+5",
+          url: "https://www.youtube.com/",
+          color: "#ff3b30",
+          svg: '<svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor"><path d="M23.5 6.2a3.01 3.01 0 0 0-2.12-2.14C19.5 3.55 12 3.55 12 3.55s-7.5 0-9.38.51A3.01 3.01 0 0 0 .5 6.2C0 8.08 0 12 0 12s0 3.92.5 5.8a3.01 3.01 0 0 0 2.12 2.14c1.88.51 9.38.51 9.38.51s7.5 0 9.38-.51a3.01 3.01 0 0 0 2.12-2.14C24 15.92 24 12 24 12s0-3.92-.5-5.8ZM9.6 15.58V8.42L15.84 12 9.6 15.58Z"/></svg>',
+        },
+        {
+          key: "tiktok",
+          name: "TikTok",
+          kbd: "Alt+6",
+          url: "https://www.tiktok.com/foryou",
+          color: "#22d3ee",
+          svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1Z"/></svg>',
+        },
+      ];
+
+      function detectPlatform(url) {
+        const u = (url || "").toLowerCase();
+        if (u.includes("facebook.com/reel")) return PLATFORMS[0];
+        if (u.includes("facebook.com")) return PLATFORMS[1];
+        if (u.includes("threads.com") || u.includes("threads.net")) return PLATFORMS[2];
+        if (u.includes("youtube.com/shorts")) return PLATFORMS[3];
+        if (u.includes("youtube.com")) return PLATFORMS[4];
+        if (u.includes("tiktok.com")) return PLATFORMS[5];
+        return null;
+      }
+
+      function shortUrl(url) {
+        try {
+          const u = new URL(url);
+          const p = u.pathname === "/" ? "" : u.pathname;
+          return u.hostname.replace(/^www\./, "") + p;
+        } catch (_) {
+          return url || "";
+        }
+      }
+
+      // Render platform cards
+      const platGrid = document.getElementById("platGrid");
+      PLATFORMS.forEach((p) => {
+        const btn = document.createElement("button");
+        btn.className = "plat-card";
+        btn.type = "button";
+        btn.innerHTML =
+          '<span class="plat-ico" style="color:' + p.color + '">' + p.svg + '</span>' +
+          '<span class="plat-meta"><div class="plat-name">' + p.name + '</div><div class="plat-kbd">' + p.kbd + '</div></span>';
+        btn.addEventListener("click", () => send({ cmd: "navigate", url: p.url }));
+        platGrid.appendChild(btn);
+      });
+
+      // Tab navigation
+      const tabHome = document.getElementById("tabHome");
+      const tabSettings = document.getElementById("tabSettings");
+      const viewHome = document.getElementById("viewHome");
+      const viewSettings = document.getElementById("viewSettings");
+      let activeTab = location.hash === "#settings" ? "settings" : "home";
+
+      function setTab(name) {
+        activeTab = name === "settings" ? "settings" : "home";
+        tabHome.classList.toggle("active", activeTab === "home");
+        tabSettings.classList.toggle("active", activeTab === "settings");
+        viewHome.classList.toggle("active", activeTab === "home");
+        viewSettings.classList.toggle("active", activeTab === "settings");
+        document.querySelector(".content").scrollTop = 0;
+      }
+
+      tabHome.addEventListener("click", () => setTab("home"));
+      tabSettings.addEventListener("click", () => setTab("settings"));
+      document.getElementById("btnGoSettings").addEventListener("click", () => setTab("settings"));
+
+      window.__MINI_SURF_SET_TAB = setTab;
+      window.__MINI_SURF_TOGGLE_SETTINGS_TAB = () => setTab(activeTab === "settings" ? "home" : "settings");
+
+      // Header window buttons
+      document.getElementById("btnTopCurtain").addEventListener("click", () => send({ cmd: "toggle_curtain" }));
+      document.getElementById("btnTopHide").addEventListener("click", () => send({ cmd: "hide" }));
+      document.getElementById("btnTopQuit").addEventListener("click", () => send({ cmd: "quit" }));
+
+      // URL open
+      const urlInput = document.getElementById("urlInput");
+      document.getElementById("urlForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        let val = urlInput.value.trim();
+        if (!val) return;
+        if (!/^https?:\/\//i.test(val)) {
+          if (val.includes(".") && !val.includes(" ")) {
+            val = "https://" + val;
+          } else {
+            val = "https://www.google.com/search?q=" + encodeURIComponent(val);
+          }
+        }
+        send({ cmd: "navigate", url: val });
+      });
+
+      // Resume button
+      document.getElementById("btnResume").addEventListener("click", () => {
+        if (state.last_url) send({ cmd: "navigate", url: state.last_url });
+      });
+
+      // Home quick chips
+      document.getElementById("chipAutoScroll").addEventListener("click", () => send({ cmd: "toggle_auto_scroll" }));
+      document.getElementById("chipAdblock").addEventListener("click", () => send({ cmd: "toggle_adblock" }));
+      document.getElementById("chipLowColor").addEventListener("click", () => send({ cmd: "toggle_low_color" }));
+      document.getElementById("chipMute").addEventListener("click", () => send({ cmd: "toggle_mute" }));
+
+      // Settings switches & buttons
+      document.getElementById("swAutoScroll").addEventListener("click", () => send({ cmd: "toggle_auto_scroll" }));
+      document.getElementById("swAdblock").addEventListener("click", () => send({ cmd: "toggle_adblock" }));
+      document.getElementById("swCompact").addEventListener("click", () => send({ cmd: "toggle_compact" }));
+      document.getElementById("swAutoDim").addEventListener("click", () => send({ cmd: "toggle_auto_dim" }));
+      document.getElementById("swLowColor").addEventListener("click", () => send({ cmd: "toggle_low_color" }));
+      document.getElementById("swPin").addEventListener("click", () => send({ cmd: "toggle_pin" }));
+      document.getElementById("swTaskbar").addEventListener("click", () => send({ cmd: "toggle_taskbar" }));
+      document.getElementById("swStealth").addEventListener("click", () => send({ cmd: "toggle_stealth_peek" }));
+      document.getElementById("swOpenWelcome").addEventListener("click", () => send({ cmd: "toggle_open_welcome" }));
+      document.getElementById("btnSetMute").addEventListener("click", () => send({ cmd: "toggle_mute" }));
+      document.getElementById("btnResetZoom").addEventListener("click", () => send({ cmd: "reset_zoom" }));
+      document.getElementById("btnCenter").addEventListener("click", () => send({ cmd: "center_window" }));
+      document.getElementById("btnCurtainNow").addEventListener("click", () => send({ cmd: "toggle_curtain" }));
+
+      document.querySelectorAll("#segSpeed .seg-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          const v = parseInt(b.dataset.speed, 10);
+          state.feed_scroll_speed = v;
+          render();
+          send({ cmd: "set_scroll_speed", value: v });
+        });
+      });
+
+      // Sliders (smooth instant local feedback, Rust debounces disk write)
+      const rngVolume = document.getElementById("rngVolume");
+      const valVolume = document.getElementById("valVolume");
+      rngVolume.addEventListener("input", () => {
+        const v = parseInt(rngVolume.value, 10);
+        state.volume = v;
+        if (v > 0) state.muted = false;
+        valVolume.textContent = v + "%";
+        renderMuteControls();
+        send({ cmd: "set_volume", value: v });
+      });
+
+      const rngOpacity = document.getElementById("rngOpacity");
+      const valOpacity = document.getElementById("valOpacity");
+      rngOpacity.addEventListener("input", () => {
+        const v = parseInt(rngOpacity.value, 10);
+        state.opacity = v;
+        valOpacity.textContent = v + "%";
+        send({ cmd: "opacity", value: v });
+      });
+
+      const rngDimOpacity = document.getElementById("rngDimOpacity");
+      const valDimOpacity = document.getElementById("valDimOpacity");
+      rngDimOpacity.addEventListener("input", () => {
+        const v = parseInt(rngDimOpacity.value, 10);
+        state.dim_opacity = v;
+        valDimOpacity.textContent = v === 0 ? "Ẩn" : v + "%";
+        send({ cmd: "dim_opacity", value: v });
+      });
+
+      const rngZoom = document.getElementById("rngZoom");
+      const valZoom = document.getElementById("valZoom");
+      rngZoom.addEventListener("input", () => {
+        const pct = parseInt(rngZoom.value, 10);
+        state.default_zoom = pct / 100;
+        valZoom.textContent = pct + "%";
+        send({ cmd: "set_zoom", value: state.default_zoom });
+      });
+
+      // Curtain dismiss
+      const curtain = document.getElementById("curtain");
+      curtain.addEventListener("click", () => {
+        if (state.curtain_active) send({ cmd: "set_curtain", active: false });
+      });
+
+      function setSwitch(id, on) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.toggle("on", !!on);
+        el.setAttribute("aria-checked", on ? "true" : "false");
+      }
+
+      function renderMuteControls() {
+        const btnSetMute = document.getElementById("btnSetMute");
+        const chipMute = document.getElementById("chipMute");
+        const chipMuteText = document.getElementById("chipMuteText");
+        btnSetMute.textContent = state.muted ? "Đang tắt tiếng" : "Tắt tiếng";
+        chipMute.classList.toggle("warn", state.muted);
+        chipMute.classList.toggle("on", !state.muted);
+        chipMuteText.textContent = state.muted ? "Đã tắt tiếng" : "Âm lượng " + state.volume + "%";
+      }
+
+      function render() {
+        // Resume card
+        const plat = detectPlatform(state.last_url);
+        const resumeIcon = document.getElementById("resumeIcon");
+        const resumeTitle = document.getElementById("resumeTitle");
+        const resumeUrl = document.getElementById("resumeUrl");
+        if (plat) {
+          resumeIcon.innerHTML = plat.svg;
+          resumeIcon.style.color = plat.color;
+          resumeTitle.textContent = plat.name;
+        } else {
+          resumeIcon.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
+          resumeIcon.style.color = "#60a5fa";
+          resumeTitle.textContent = shortUrl(state.last_url) || "Trang gần nhất";
+        }
+        resumeUrl.textContent = shortUrl(state.last_url);
+
+        // Home quick chips
+        document.getElementById("chipAutoScroll").classList.toggle("on", state.auto_scroll);
+        document.getElementById("chipAdblock").classList.toggle("on", state.adblock);
+        document.getElementById("homeAdCount").textContent = formatCount(state.ad_count);
+        document.getElementById("chipLowColor").classList.toggle("on", state.low_color);
+        renderMuteControls();
+
+        // Settings switches
+        setSwitch("swAutoScroll", state.auto_scroll);
+        setSwitch("swAdblock", state.adblock);
+        setSwitch("swCompact", state.compact);
+        setSwitch("swAutoDim", state.auto_dim);
+        setSwitch("swLowColor", state.low_color);
+        setSwitch("swPin", state.pinned);
+        setSwitch("swTaskbar", state.skip_taskbar);
+        setSwitch("swStealth", state.stealth_peek);
+        setSwitch("swOpenWelcome", state.open_welcome_on_start);
+
+        document.getElementById("setAdCount").textContent = formatCount(state.ad_count) + " đã chặn";
+
+        // Speed segmented control
+        document.querySelectorAll("#segSpeed .seg-btn").forEach((b) => {
+          b.classList.toggle("active", parseInt(b.dataset.speed, 10) === state.feed_scroll_speed);
+        });
+
+        // Sliders (avoid jumping while actively dragging)
+        if (document.activeElement !== rngVolume) {
+          rngVolume.value = String(state.volume);
+          valVolume.textContent = state.volume + "%";
+        }
+        if (document.activeElement !== rngOpacity) {
+          rngOpacity.value = String(state.opacity);
+          valOpacity.textContent = state.opacity + "%";
+        }
+        if (document.activeElement !== rngDimOpacity) {
+          rngDimOpacity.value = String(state.dim_opacity);
+          valDimOpacity.textContent = state.dim_opacity === 0 ? "Ẩn" : state.dim_opacity + "%";
+        }
+        if (document.activeElement !== rngZoom) {
+          const zPct = Math.round((state.default_zoom || 0.85) * 100);
+          rngZoom.value = String(zPct);
+          valZoom.textContent = zPct + "%";
+        }
+
+        // Curtain
+        curtain.classList.toggle("active", !!state.curtain_active);
+      }
+
+      window.__MINI_SURF_WELCOME_SYNC = function (next) {
+        Object.assign(state, next);
+        render();
+      };
+
+      setTab(activeTab);
+      render();
+      send({ cmd: "ready" });
+    })();
+  </script>
+</body>
+</html>

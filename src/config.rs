@@ -3,6 +3,17 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
+pub const WELCOME_URL: &str = "http://minisurf.localhost/welcome";
+pub const SETTINGS_URL: &str = "http://minisurf.localhost/welcome#settings";
+pub const ACTIVATE_URL: &str = "http://minisurf.localhost/activate";
+
+pub fn is_internal_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http://minisurf.localhost")
+        || lower.starts_with("https://minisurf.localhost")
+        || lower.starts_with("minisurf://")
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -25,6 +36,7 @@ pub struct AppConfig {
     pub stealth_peek: bool,
     pub feed_scroll_speed: u8, // 1 = slow, 2 = medium, 3 = fast
     pub skip_taskbar: bool,
+    pub open_welcome_on_start: bool,
     pub last_url: String,
 }
 
@@ -50,6 +62,7 @@ impl Default for AppConfig {
             stealth_peek: false,
             feed_scroll_speed: 2,
             skip_taskbar: true,
+            open_welcome_on_start: true,
             last_url: "https://www.facebook.com/reel".to_string(),
         }
     }
@@ -70,6 +83,10 @@ pub fn data_dir() -> PathBuf {
 
 pub fn config_path() -> PathBuf {
     data_dir().join("config.json")
+}
+
+pub fn license_path() -> PathBuf {
+    data_dir().join("license.dat")
 }
 
 pub fn extensions_dir() -> PathBuf {
@@ -114,6 +131,9 @@ pub fn default_zoom_for_key(key: &str, fallback: f64) -> f64 {
 
 impl AppConfig {
     pub fn zoom_for_url(&self, url: &str) -> f64 {
+        if is_internal_url(url) {
+            return 1.0;
+        }
         let key = site_key_for_url(url);
         self.site_zooms
             .get(key)
@@ -124,9 +144,18 @@ impl AppConfig {
 
     pub fn set_zoom_for_url(&mut self, url: &str, value: f64) {
         let v = value.clamp(0.55, 1.3);
+        if is_internal_url(url) {
+            self.zoom = v;
+            return;
+        }
         let key = site_key_for_url(url);
         self.site_zooms.insert(key.to_string(), v);
         self.zoom = v;
+    }
+
+    pub fn reset_zooms(&mut self) {
+        self.site_zooms.clear();
+        self.zoom = 0.85;
     }
 }
 
@@ -142,7 +171,7 @@ pub fn load_config() -> AppConfig {
             c.dim_opacity = c.dim_opacity.clamp(0, 50);
             c.volume = c.volume.clamp(0, 100);
             c.zoom = c.zoom.clamp(0.5, 1.5);
-            if c.last_url.trim().is_empty() {
+            if c.last_url.trim().is_empty() || is_internal_url(&c.last_url) {
                 c.last_url = AppConfig::default().last_url;
             }
             c

@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 pub const DEFAULT_ADBLOCK_JS: &str = include_str!("../adblock.js");
 pub const HUD_JS: &str = include_str!("ui/hud.js");
+pub const WELCOME_HTML: &str = include_str!("ui/welcome.html");
+pub const ACTIVATE_HTML: &str = include_str!("ui/activate.html");
 
 /// Domains blocked at WebView2 network layer (third-party ad networks & trackers).
 /// Carefully curated to avoid breaking Facebook, YouTube, or TikTok core playback.
@@ -48,31 +50,49 @@ const BLOCKED_URL_PATTERNS: &[(&str, &str)] = &[
     ("facebook.com", "/tr/?"),
 ];
 
+#[inline]
+fn host_matches_suffix(host: &str, suffix: &str) -> bool {
+    if host.len() < suffix.len() {
+        return false;
+    }
+    if host.len() == suffix.len() {
+        return host.eq_ignore_ascii_case(suffix);
+    }
+    let split = host.len() - suffix.len();
+    host.as_bytes()[split - 1] == b'.' && host[split..].eq_ignore_ascii_case(suffix)
+}
+
 pub fn should_block_url(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    let after_scheme = match lower.split_once("://") {
+    let after_scheme = match url.split_once("://") {
         Some((_, rest)) => rest,
         None => return false,
     };
     let host_port = after_scheme.split('/').next().unwrap_or("");
     let host = host_port.split(':').next().unwrap_or("");
 
+    if host.is_empty() || host.eq_ignore_ascii_case("minisurf.localhost") {
+        return false;
+    }
+
     for suffix in BLOCKED_HOST_SUFFIXES {
-        if host == *suffix || host.ends_with(&format!(".{suffix}")) {
+        if host_matches_suffix(host, suffix) {
             return true;
         }
     }
 
     for (domain, needle) in BLOCKED_URL_PATTERNS {
-        if (host == *domain || host.ends_with(&format!(".{domain}"))) && lower.contains(needle) {
-            return true;
+        if host_matches_suffix(host, domain) {
+            let path = after_scheme.get(host_port.len()..).unwrap_or("");
+            if path.to_ascii_lowercase().contains(needle) {
+                return true;
+            }
         }
     }
 
     false
 }
 
-/// Build combined initialization script (config seed + adblock/autoscroll + Shadow DOM glass HUD).
+/// Build combined initialization script (config seed + adblock/autoscroll + lightweight HUD).
 pub fn build_init_script(cfg: &AppConfig) -> String {
     let candidates = [app_dir().join("adblock.js"), PathBuf::from("adblock.js")];
 
@@ -94,6 +114,9 @@ pub fn build_init_script(cfg: &AppConfig) -> String {
         "opacity": cfg.opacity,
         "dim_opacity": cfg.dim_opacity,
         "auto_dim": cfg.auto_dim,
+        "skip_taskbar": cfg.skip_taskbar,
+        "open_welcome_on_start": cfg.open_welcome_on_start,
+        "last_url": cfg.last_url,
         "zoom": cfg.zoom_for_url(&cfg.last_url),
     });
 

@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kích hoạt Mini-Surf</title>
+  <style>
+    :root {
+      --bg: #0f1116;
+      --surface: #161922;
+      --surface-hover: #222736;
+      --border: #262c3a;
+      --text: #eef1f7;
+      --text-muted: #98a2b3;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --red: #fca5a5;
+      --red-bg: rgba(239, 68, 68, 0.14);
+      --red-border: rgba(239, 68, 68, 0.35);
+      --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 14px;
+      overflow: hidden;
+      user-select: none;
+    }
+    .app { display: flex; flex-direction: column; width: 100%; height: 100%; }
+    .topbar {
+      height: 44px;
+      padding: 0 10px 0 12px;
+      background: #12151d;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: grab;
+      flex-shrink: 0;
+    }
+    .topbar:active { cursor: grabbing; }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+    .badge {
+      width: 24px; height: 24px; border-radius: 6px;
+      background: rgba(59, 130, 246, 0.16);
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      color: #60a5fa;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+    }
+    .close-btn {
+      width: 28px; height: 28px; border-radius: 7px; border: 1px solid transparent;
+      background: transparent; color: var(--text-muted); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; font-size: 16px;
+    }
+    .close-btn:hover { background: var(--red-bg); color: var(--red); border-color: var(--red-border); }
+    .body {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      overflow-y: auto;
+    }
+    .card {
+      width: 100%;
+      max-width: 340px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .title { font-size: 15px; font-weight: 700; }
+    .desc { font-size: 12.5px; color: var(--text-muted); margin-top: 3px; line-height: 1.45; }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+    input {
+      width: 100%;
+      height: 38px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      letter-spacing: 0.04em;
+      outline: none;
+      user-select: text;
+    }
+    input:focus { border-color: var(--primary); }
+    .err {
+      display: none;
+      padding: 9px 11px;
+      border-radius: 8px;
+      background: var(--red-bg);
+      border: 1px solid var(--red-border);
+      color: var(--red);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .err.show { display: block; }
+    .btn {
+      width: 100%;
+      height: 38px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--primary);
+      color: #fff;
+      font-family: var(--font-ui);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .footer {
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+    .hwid { font-family: var(--font-mono); color: var(--text); }
+    .copy-btn {
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-muted);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { background: var(--surface-hover); color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar" id="drag-bar">
+      <div class="brand"><span class="badge">MS</span><span>Mini-Surf</span></div>
+      <button type="button" class="close-btn" id="quit-btn" title="Thoát" aria-label="Thoát">×</button>
+    </div>
+    <div class="body">
+      <form class="card" id="activate-form">
+        <div>
+          <div class="title">Kích hoạt bản quyền</div>
+          <div class="desc">Nhập license key để mở khóa Mini-Surf trên thiết bị này.</div>
+        </div>
+        <label>
+          License Key
+          <input id="key-input" type="text" placeholder="MS-XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" autofocus />
+        </label>
+        <div class="err" id="err-box" role="alert"></div>
+        <button type="submit" class="btn" id="submit-btn">Kích hoạt ngay</button>
+        <div class="footer">
+          <span>HWID: <span class="hwid" id="hwid-text">...</span></span>
+          <button type="button" class="copy-btn" id="copy-btn">Copy</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <script>
+    function post(payload) {
+      if (window.ipc && window.ipc.postMessage) {
+        window.ipc.postMessage(JSON.stringify(payload));
+      }
+    }
+    const keyInput = document.getElementById('key-input');
+    const errBox = document.getElementById('err-box');
+    const submitBtn = document.getElementById('submit-btn');
+    const hwidText = document.getElementById('hwid-text');
+    const copyBtn = document.getElementById('copy-btn');
+
+    document.getElementById('drag-bar').addEventListener('mousedown', (e) => {
+      if (e.button === 0 && !e.target.closest('button')) {
+        post({ cmd: 'drag' });
+      }
+    });
+    document.getElementById('quit-btn').addEventListener('click', () => post({ cmd: 'quit' }));
+
+    keyInput.addEventListener('input', () => {
+      const pos = keyInput.selectionStart;
+      keyInput.value = keyInput.value.toUpperCase();
+      if (pos !== null) keyInput.setSelectionRange(pos, pos);
+    });
+
+    copyBtn.addEventListener('click', async () => {
+      const val = hwidText.textContent || '';
+      if (!val || val === '...') return;
+      try {
+        await navigator.clipboard.writeText(val);
+        copyBtn.textContent = 'Đã copy';
+        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1600);
+      } catch {}
+    });
+
+    document.getElementById('activate-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const key = keyInput.value.trim();
+      if (!key) {
+        errBox.textContent = 'Vui lòng nhập license key.';
+        errBox.classList.add('show');
+        return;
+      }
+      errBox.classList.remove('show');
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Đang xác thực...';
+      post({ cmd: 'activate_license', key });
+    });
+
+    window.__MINI_SURF_LICENSE_SYNC = (data) => {
+      if (data && data.hwid_short) {
+        hwidText.textContent = data.hwid_short;
+      }
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Kích hoạt ngay';
+      const msg = (data && (data.error || data.reason)) || '';
+      if (msg) {
+        errBox.textContent = msg;
+        errBox.classList.add('show');
+      } else {
+        errBox.classList.remove('show');
+      }
+    };
+
+    post({ cmd: 'license_ready' });
+  </script>
+</body>
+</html>
