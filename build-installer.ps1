@@ -31,7 +31,7 @@ if (-not $makensis) {
 New-Item -ItemType Directory -Force -Path (Join-Path $root 'dist') | Out-Null
 
 Write-Host "=== 2. Dong goi bo cai NSIS ===" -ForegroundColor Cyan
-& $makensis "/DAPP_VERSION=$version" (Join-Path $root 'installer\mini-surf.nsi')
+& $makensis "/INPUTCHARSET" "UTF8" "/DAPP_VERSION=$version" (Join-Path $root 'installer\mini-surf.nsi')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $outExe = Join-Path $root "dist\Mini-Surf_${version}_x64-setup.exe"
