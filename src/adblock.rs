@@ -3,11 +3,11 @@ use std::fs;
 use std::path::PathBuf;
 
 pub const DEFAULT_ADBLOCK_JS: &str = include_str!("../adblock.js");
-pub const HUD_JS: &str = include_str!("ui/hud.js");
 pub const WELCOME_HTML: &str = include_str!("ui/welcome.html");
+pub const TOPBAR_HTML: &str = include_str!("ui/topbar.html");
 
 /// Domains blocked at WebView2 network layer (third-party ad networks & trackers).
-/// Carefully curated to avoid breaking Facebook, YouTube, or TikTok core playback.
+/// Zero DOM overhead, zero impact on scrolling or website layout.
 const BLOCKED_HOST_SUFFIXES: &[&str] = &[
     "doubleclick.net",
     "googlesyndication.com",
@@ -41,7 +41,6 @@ const BLOCKED_HOST_SUFFIXES: &[&str] = &[
     "an.facebook.com",
 ];
 
-/// URL path fragments blocked on specific major platforms.
 const BLOCKED_URL_PATTERNS: &[(&str, &str)] = &[
     ("youtube.com", "/api/stats/ads"),
     ("youtube.com", "/pagead/"),
@@ -91,7 +90,7 @@ pub fn should_block_url(url: &str) -> bool {
     false
 }
 
-/// Build combined initialization script (config seed + adblock/autoscroll + lightweight HUD).
+/// Build lightweight initialization script (no DOM layout overrides, no floating HUD overlay).
 pub fn build_init_script(cfg: &AppConfig) -> String {
     let candidates = [app_dir().join("adblock.js"), PathBuf::from("adblock.js")];
 
@@ -102,22 +101,13 @@ pub fn build_init_script(cfg: &AppConfig) -> String {
 
     let seed = serde_json::json!({
         "adblock": cfg.adblock_enabled,
-        "compact": cfg.compact_mode,
         "low_color": cfg.low_color,
         "auto_scroll": cfg.auto_scroll,
-        "stealth_peek": cfg.stealth_peek,
         "feed_scroll_speed": cfg.feed_scroll_speed,
         "muted": cfg.muted,
         "volume": cfg.volume,
-        "pinned": cfg.always_on_top,
-        "opacity": cfg.opacity,
         "dim_opacity": cfg.dim_opacity,
-        "auto_dim": cfg.auto_dim,
-        "skip_taskbar": cfg.skip_taskbar,
-        "open_welcome_on_start": cfg.open_welcome_on_start,
-        "last_url": cfg.last_url,
-        "zoom": cfg.zoom_for_url(&cfg.last_url),
     });
 
-    format!("window.__MINI_SURF_INIT = {seed};\n{adblock_body}\n{HUD_JS}")
+    format!("window.__MINI_SURF_INIT = {seed};\n{adblock_body}\n")
 }

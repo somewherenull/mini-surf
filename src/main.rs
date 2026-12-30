@@ -8,7 +8,7 @@ mod win32;
 
 use config::{
     data_dir, extensions_dir, is_internal_url, license_path, load_config, save_config, AppConfig,
-    SETTINGS_URL, WELCOME_URL,
+    SETTINGS_URL, TOPBAR_URL, WELCOME_URL,
 };
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -24,7 +24,9 @@ use tao::window::{Fullscreen, WindowBuilder};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use wry::http::Response;
-use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
+use wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder};
+
+const TOPBAR_HEIGHT: f64 = 40.0;
 
 #[cfg(windows)]
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
@@ -52,11 +54,14 @@ enum UserEvent {
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum WebCommand {
     Ready,
+    TopbarReady,
     LicenseReady,
     ActivateLicense { key: String },
     Drag,
     Navigate { url: String },
     GoHome { settings: Option<bool> },
+    GoBack,
+    Reload,
     UrlChanged { url: String },
     AdBlocked { delta: u64 },
     ToggleAdblock,
@@ -84,7 +89,30 @@ enum WebCommand {
     Quit,
 }
 
-fn sync_webview(
+fn topbar_rect(width: f64) -> Rect {
+    Rect {
+        position: dpi::LogicalPosition::new(0.0, 0.0).into(),
+        size: dpi::LogicalSize::new(width.max(1.0), TOPBAR_HEIGHT).into(),
+    }
+}
+
+fn content_rect(width: f64, height: f64) -> Rect {
+    Rect {
+        position: dpi::LogicalPosition::new(0.0, TOPBAR_HEIGHT).into(),
+        size: dpi::LogicalSize::new(width.max(1.0), (height - TOPBAR_HEIGHT).max(1.0)).into(),
+    }
+}
+
+fn layout_webviews(window: &tao::window::Window, topbar: &WebView, content: &WebView) {
+    let logical: LogicalSize<f64> = window.inner_size().to_logical(window.scale_factor());
+    if logical.width > 0.0 && logical.height > 0.0 {
+        let _ = topbar.set_bounds(topbar_rect(logical.width));
+        let _ = content.set_bounds(content_rect(logical.width, logical.height));
+    }
+}
+
+fn sync_all(
+    topbar: &WebView,
     webview: &WebView,
     cfg: &AppConfig,
     current_url: &str,
@@ -92,6 +120,7 @@ fn sync_webview(
     curtain_active: bool,
     dimmed: bool,
     fullscreen: bool,
+    licensed: bool,
 ) {
     let payload = serde_json::json!({
         "url": current_url,
@@ -117,13 +146,18 @@ fn sync_webview(
         "curtain_active": curtain_active,
         "dimmed": dimmed,
         "fullscreen": fullscreen,
+        "licensed": licensed,
     });
-    let js = format!(
+    let js_content = format!(
         "window.__MINI_SURF_SET && window.__MINI_SURF_SET({payload});\n\
-         window.__MINI_SURF_HUD_SYNC && window.__MINI_SURF_HUD_SYNC({payload});\n\
          window.__MINI_SURF_WELCOME_SYNC && window.__MINI_SURF_WELCOME_SYNC({payload});"
     );
-    let _ = webview.evaluate_script(&js);
+    let _ = webview.evaluate_script(&js_content);
+
+    let js_topbar = format!(
+        "window.__MINI_SURF_TOPBAR_SYNC && window.__MINI_SURF_TOPBAR_SYNC({payload});"
+    );
+    let _ = topbar.evaluate_script(&js_topbar);
 }
 
 fn apply_effective_opacity(hwnd_raw: isize, cfg: &AppConfig, cursor_inside: bool) {
@@ -237,23 +271,65 @@ fn main() {
         });
     }
 
-    // Single WebView2 filling 100% of the window (half RAM, zero layout jump!)
+    // Two child WebViews sharing one WebContext:
+    // 1) Fixed 40px native app Top Bar (always on top, never overlaps websites)
+    // 2) Clean Content WebView below y=40 (websites render untouched from top bar downward!)
     let mut web_ctx = WebContext::new(Some(data_dir().join("browser-profile")));
     let init_script = adblock::build_init_script(&cfg);
+
+    let init_logical: LogicalSize<f64> = window.inner_size().to_logical(window.scale_factor());
+
+    let topbar_ipc_proxy = proxy.clone();
+    let topbar_wv = {
+        let builder = WebViewBuilder::new_with_web_context(&mut web_ctx)
+            .with_custom_protocol("minisurf".to_string(), move |_webview_id, request| {
+                let path = request.uri().path();
+                let html = if path.starts_with("/topbar") {
+                    adblock::TOPBAR_HTML
+                } else {
+                    adblock::WELCOME_HTML
+                };
+                Response::builder()
+                    .status(200)
+                    .header("Content-Type", "text/html; charset=utf-8")
+                    .header("Cache-Control", "no-store")
+                    .body(Cow::Borrowed(html.as_bytes()))
+                    .unwrap()
+            })
+            .with_bounds(topbar_rect(init_logical.width))
+            .with_url(TOPBAR_URL)
+            .with_ipc_handler(move |req| {
+                let _ = topbar_ipc_proxy.send_event(UserEvent::Ipc(req.body().clone()));
+            });
+
+        #[cfg(windows)]
+        let builder = builder
+            .with_theme(Theme::Dark)
+            .with_scroll_bar_style(ScrollBarStyle::FluentOverlay);
+
+        builder.build_as_child(&window).expect("create topbar webview")
+    };
 
     let ipc_proxy = proxy.clone();
     let new_win_proxy = proxy.clone();
     let license_newwin = Arc::clone(&license);
     let webview = {
         let builder = WebViewBuilder::new_with_web_context(&mut web_ctx)
-            .with_custom_protocol("minisurf".to_string(), move |_webview_id, _request| {
+            .with_custom_protocol("minisurf".to_string(), move |_webview_id, request| {
+                let path = request.uri().path();
+                let html = if path.starts_with("/topbar") {
+                    adblock::TOPBAR_HTML
+                } else {
+                    adblock::WELCOME_HTML
+                };
                 Response::builder()
                     .status(200)
                     .header("Content-Type", "text/html; charset=utf-8")
                     .header("Cache-Control", "no-store")
-                    .body(Cow::Borrowed(adblock::WELCOME_HTML.as_bytes()))
+                    .body(Cow::Borrowed(html.as_bytes()))
                     .unwrap()
             })
+            .with_bounds(content_rect(init_logical.width, init_logical.height))
             .with_url(&initial_url)
             .with_initialization_script(&init_script)
             .with_ipc_handler(move |req| {
@@ -274,8 +350,11 @@ fn main() {
             .with_scroll_bar_style(ScrollBarStyle::FluentOverlay)
             .with_browser_extensions_enabled(true);
 
-        builder.build(&window).expect("create webview")
+        builder.build_as_child(&window).expect("create content webview")
     };
+
+    #[cfg(windows)]
+    win32::set_webview_dark_background(&topbar_wv.controller());
 
     let initial_zoom = cfg.zoom_for_url(&initial_url);
     let _ = webview.zoom(initial_zoom);
@@ -507,6 +586,8 @@ fn main() {
 
     let toggle_fullscreen = |fullscreen: &mut bool,
                              window: &tao::window::Window,
+                             topbar: &WebView,
+                             content: &WebView,
                              cfg: &AppConfig| {
         if *fullscreen {
             window.set_fullscreen(None);
@@ -519,6 +600,7 @@ fn main() {
             *fullscreen = true;
             window.set_fullscreen(Some(Fullscreen::Borderless(None)));
         }
+        layout_webviews(window, topbar, content);
     };
 
     event_loop.run(move |event, _, control_flow| {
@@ -542,12 +624,20 @@ fn main() {
                 event: WindowEvent::Resized(phys_size),
                 ..
             } => {
+                layout_webviews(&window, &topbar_wv, &webview);
                 if !is_fullscreen && phys_size.width > 0 && phys_size.height > 0 {
                     let logical: LogicalSize<f64> = phys_size.to_logical(window.scale_factor());
                     cfg.width = logical.width;
                     cfg.height = logical.height;
                     config_dirty_since.get_or_insert_with(Instant::now);
                 }
+            }
+
+            Event::WindowEvent {
+                event: WindowEvent::ScaleFactorChanged { .. },
+                ..
+            } => {
+                layout_webviews(&window, &topbar_wv, &webview);
             }
 
             Event::WindowEvent {
@@ -585,7 +675,8 @@ fn main() {
                             extensions_loaded = true;
                         }
                         sync_license_view(&webview, &status, None);
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -593,6 +684,7 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                         if !cfg.open_welcome_on_start {
                             let target = cfg.last_url.clone();
@@ -625,9 +717,34 @@ fn main() {
                 UserEvent::Ipc(raw) => {
                     if let Ok(cmd) = serde_json::from_str::<WebCommand>(&raw) {
                         match cmd {
+                            WebCommand::TopbarReady => {
+                                sync_all(
+                                    &topbar_wv,
+                                    &webview,
+                                    &cfg,
+                                    &current_url,
+                                    ad_count.load(Ordering::Relaxed),
+                                    c_on,
+                                    d_on,
+                                    is_fullscreen,
+                                    license.is_valid(),
+                                );
+                                return;
+                            }
                             WebCommand::LicenseReady => {
                                 let status = license.status();
                                 sync_license_view(&webview, &status, None);
+                                sync_all(
+                                    &topbar_wv,
+                                    &webview,
+                                    &cfg,
+                                    &current_url,
+                                    ad_count.load(Ordering::Relaxed),
+                                    c_on,
+                                    d_on,
+                                    is_fullscreen,
+                                    status.valid,
+                                );
                                 return;
                             }
                             WebCommand::ActivateLicense { key } => {
@@ -650,6 +767,27 @@ fn main() {
                                         });
                                     }
                                 });
+                                return;
+                            }
+                            WebCommand::ToggleFullscreen => {
+                                toggle_fullscreen(
+                                    &mut is_fullscreen,
+                                    &window,
+                                    &topbar_wv,
+                                    &webview,
+                                    &cfg,
+                                );
+                                sync_all(
+                                    &topbar_wv,
+                                    &webview,
+                                    &cfg,
+                                    &current_url,
+                                    ad_count.load(Ordering::Relaxed),
+                                    c_on,
+                                    d_on,
+                                    is_fullscreen,
+                                    license.is_valid(),
+                                );
                                 return;
                             }
                             WebCommand::Drag => {
@@ -686,13 +824,16 @@ fn main() {
                         }
 
                         match cmd {
-                            WebCommand::LicenseReady
+                            WebCommand::TopbarReady
+                            | WebCommand::LicenseReady
                             | WebCommand::ActivateLicense { .. }
+                            | WebCommand::ToggleFullscreen
                             | WebCommand::Drag
                             | WebCommand::Hide
                             | WebCommand::Quit => {}
                             WebCommand::Ready => {
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -700,6 +841,7 @@ fn main() {
                                     c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::Navigate { url } => {
@@ -720,6 +862,17 @@ fn main() {
                                         &webview,
                                     );
                                 }
+                                sync_all(
+                                    &topbar_wv,
+                                    &webview,
+                                    &cfg,
+                                    &current_url,
+                                    ad_count.load(Ordering::Relaxed),
+                                    c_on,
+                                    d_on,
+                                    is_fullscreen,
+                                    license.is_valid(),
+                                );
                             }
                             WebCommand::GoHome { settings } => {
                                 navigate_home(
@@ -728,6 +881,27 @@ fn main() {
                                     &desired_zoom,
                                     &webview,
                                 );
+                                sync_all(
+                                    &topbar_wv,
+                                    &webview,
+                                    &cfg,
+                                    &current_url,
+                                    ad_count.load(Ordering::Relaxed),
+                                    c_on,
+                                    d_on,
+                                    is_fullscreen,
+                                    license.is_valid(),
+                                );
+                            }
+                            WebCommand::GoBack => {
+                                if !is_internal_url(&current_url) {
+                                    let _ = webview.evaluate_script("history.back();");
+                                }
+                            }
+                            WebCommand::Reload => {
+                                if !is_internal_url(&current_url) {
+                                    let _ = webview.evaluate_script("location.reload();");
+                                }
                             }
                             WebCommand::UrlChanged { url } => {
                                 if (url.starts_with("http://") || url.starts_with("https://"))
@@ -739,7 +913,8 @@ fn main() {
                                     desired_zoom.store(z.to_bits(), Ordering::Relaxed);
                                     let _ = webview.zoom(z);
                                     config_dirty_since.get_or_insert_with(Instant::now);
-                                    sync_webview(
+                                    sync_all(
+                                        &topbar_wv,
                                         &webview,
                                         &cfg,
                                         &current_url,
@@ -747,6 +922,7 @@ fn main() {
                                         c_on,
                                         d_on,
                                         is_fullscreen,
+                                        license.is_valid(),
                                     );
                                 }
                             }
@@ -754,7 +930,7 @@ fn main() {
                                 let total = ad_count.fetch_add(delta, Ordering::Relaxed) + delta;
                                 if last_ad_sync.elapsed() >= Duration::from_millis(1500) {
                                     last_ad_sync = Instant::now();
-                                    sync_webview(&webview, &cfg, &current_url, total, c_on, d_on, is_fullscreen);
+                                    sync_all(&topbar_wv, &webview, &cfg, &current_url, total, c_on, d_on, is_fullscreen, license.is_valid());
                                 }
                             }
                             WebCommand::ToggleAdblock => {
@@ -762,7 +938,8 @@ fn main() {
                                 adblock_flag.store(cfg.adblock_enabled, Ordering::Relaxed);
                                 save_config(&cfg);
                                 config_dirty_since = None;
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -770,6 +947,7 @@ fn main() {
                                     c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::ToggleMute => {
@@ -777,7 +955,8 @@ fn main() {
                                 apply_effective_mute(&webview, &cfg, !is_visible, c_on, d_inv);
                                 save_config(&cfg);
                                 config_dirty_since = None;
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -785,6 +964,7 @@ fn main() {
                                     c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::SetMute { muted } => {
@@ -792,7 +972,8 @@ fn main() {
                                     cfg.muted = muted;
                                     apply_effective_mute(&webview, &cfg, !is_visible, c_on, d_inv);
                                     config_dirty_since.get_or_insert_with(Instant::now);
-                                    sync_webview(
+                                    sync_all(
+                                        &topbar_wv,
                                         &webview,
                                         &cfg,
                                         &current_url,
@@ -800,6 +981,7 @@ fn main() {
                                         c_on,
                                         d_on,
                                         is_fullscreen,
+                                        license.is_valid(),
                                     );
                                 }
                             }
@@ -814,7 +996,8 @@ fn main() {
                                 config_dirty_since.get_or_insert_with(Instant::now);
                                 // Avoid expensive round-trip JS eval on every slider tick; only sync if mute toggled.
                                 if cfg.muted != prev_muted {
-                                    sync_webview(
+                                    sync_all(
+                                        &topbar_wv,
                                         &webview,
                                         &cfg,
                                         &current_url,
@@ -822,6 +1005,7 @@ fn main() {
                                         c_on,
                                         d_on,
                                         is_fullscreen,
+                                        license.is_valid(),
                                     );
                                 }
                             }
@@ -830,7 +1014,8 @@ fn main() {
                                 window.set_always_on_top(cfg.always_on_top);
                                 save_config(&cfg);
                                 config_dirty_since = None;
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -838,6 +1023,7 @@ fn main() {
                                     c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::ToggleAutoDim => {
@@ -850,7 +1036,8 @@ fn main() {
                                 apply_effective_mute(&webview, &cfg, !is_visible, c_on, new_d_inv);
                                 save_config(&cfg);
                                 config_dirty_since = None;
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -858,13 +1045,15 @@ fn main() {
                                     c_on,
                                     new_d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::ToggleLowColor => {
                                 cfg.low_color = !cfg.low_color;
                                 save_config(&cfg);
                                 config_dirty_since = None;
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -872,13 +1061,15 @@ fn main() {
                                     c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::ToggleCompact => {
                                 cfg.compact_mode = !cfg.compact_mode;
                                 save_config(&cfg);
                                 config_dirty_since = None;
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -886,13 +1077,15 @@ fn main() {
                                     c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::ToggleAutoScroll => {
                                 cfg.auto_scroll = !cfg.auto_scroll;
                                 save_config(&cfg);
                                 config_dirty_since = None;
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -900,6 +1093,7 @@ fn main() {
                                     c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::ToggleStealthPeek => {
@@ -911,7 +1105,8 @@ fn main() {
                                 let new_c_on =
                                     effective_curtain(&cfg, manual_curtain, cursor_inside);
                                 apply_effective_mute(&webview, &cfg, !is_visible, new_c_on, d_inv);
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -919,6 +1114,7 @@ fn main() {
                                     new_c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::ToggleTaskbar => {
@@ -927,7 +1123,8 @@ fn main() {
                                 let _ = window.set_skip_taskbar(cfg.skip_taskbar);
                                 save_config(&cfg);
                                 config_dirty_since = None;
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -935,13 +1132,15 @@ fn main() {
                                     c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::ToggleOpenWelcome => {
                                 cfg.open_welcome_on_start = !cfg.open_welcome_on_start;
                                 save_config(&cfg);
                                 config_dirty_since = None;
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -949,6 +1148,7 @@ fn main() {
                                     c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::ToggleCurtain => {
@@ -956,7 +1156,8 @@ fn main() {
                                 let new_c_on =
                                     effective_curtain(&cfg, manual_curtain, cursor_inside);
                                 apply_effective_mute(&webview, &cfg, !is_visible, new_c_on, d_inv);
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -964,18 +1165,7 @@ fn main() {
                                     new_c_on,
                                     d_on,
                                     is_fullscreen,
-                                );
-                            }
-                            WebCommand::ToggleFullscreen => {
-                                toggle_fullscreen(&mut is_fullscreen, &window, &cfg);
-                                sync_webview(
-                                    &webview,
-                                    &cfg,
-                                    &current_url,
-                                    ad_count.load(Ordering::Relaxed),
-                                    c_on,
-                                    d_on,
-                                    is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::SetCurtain { active } => {
@@ -983,7 +1173,8 @@ fn main() {
                                 let new_c_on =
                                     effective_curtain(&cfg, manual_curtain, cursor_inside);
                                 apply_effective_mute(&webview, &cfg, !is_visible, new_c_on, d_inv);
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -991,13 +1182,15 @@ fn main() {
                                     new_c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::SetScrollSpeed { value } => {
                                 cfg.feed_scroll_speed = value.clamp(1, 3);
                                 save_config(&cfg);
                                 config_dirty_since = None;
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -1005,6 +1198,7 @@ fn main() {
                                     c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::Opacity { value } => {
@@ -1040,7 +1234,8 @@ fn main() {
                                 }
                                 save_config(&cfg);
                                 config_dirty_since = None;
-                                sync_webview(
+                                sync_all(
+                                    &topbar_wv,
                                     &webview,
                                     &cfg,
                                     &current_url,
@@ -1048,11 +1243,12 @@ fn main() {
                                     c_on,
                                     d_on,
                                     is_fullscreen,
+                                    license.is_valid(),
                                 );
                             }
                             WebCommand::CenterWindow => {
                                 if is_fullscreen {
-                                    toggle_fullscreen(&mut is_fullscreen, &window, &cfg);
+                                    toggle_fullscreen(&mut is_fullscreen, &window, &topbar_wv, &webview, &cfg);
                                 }
                                 window.set_outer_position(LogicalPosition::new(100.0, 80.0));
                                 cfg.x = None;
@@ -1082,7 +1278,7 @@ fn main() {
                     let total = ad_count.fetch_add(delta, Ordering::Relaxed) + delta;
                     if last_ad_sync.elapsed() >= Duration::from_millis(1500) {
                         last_ad_sync = Instant::now();
-                        sync_webview(&webview, &cfg, &current_url, total, c_on, d_on, is_fullscreen);
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, total, c_on, d_on, is_fullscreen, license.is_valid());
                     }
                 }
 
@@ -1093,7 +1289,8 @@ fn main() {
                     let new_d_inv = effective_dim_invisible(&cfg, cursor_inside);
                     apply_effective_opacity(hwnd_raw, &cfg, cursor_inside);
                     apply_effective_mute(&webview, &cfg, !is_visible, new_c_on, new_d_inv);
-                    sync_webview(
+                    sync_all(
+                        &topbar_wv,
                         &webview,
                         &cfg,
                         &current_url,
@@ -1101,6 +1298,7 @@ fn main() {
                         new_c_on,
                         new_d_on,
                         is_fullscreen,
+                        license.is_valid(),
                     );
                 }
 
@@ -1145,75 +1343,40 @@ fn main() {
                             );
                         }
                         navigate_home(false, &mut current_url, &desired_zoom, &webview);
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_sheet.id() {
                         if is_internal_url(&current_url) {
                             let _ = webview.evaluate_script(
                                 "window.__MINI_SURF_TOGGLE_SETTINGS_TAB && window.__MINI_SURF_TOGGLE_SETTINGS_TAB();",
                             );
                         } else {
-                            let _ = webview.evaluate_script(
-                                "window.__MINI_SURF_TOGGLE_SHEET && window.__MINI_SURF_TOGGLE_SHEET();",
-                            );
+                            navigate_home(true, &mut current_url, &desired_zoom, &webview);
+                            sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
                         }
                     } else if hk_ev.id == hk_tab1.id() {
-                        navigate_external(
-                            "https://www.facebook.com/reel",
-                            true,
-                            &mut cfg,
-                            &mut current_url,
-                            &desired_zoom,
-                            &webview,
-                        );
+                        navigate_external("https://www.facebook.com/reel", false, &mut cfg, &mut current_url, &desired_zoom, &webview);
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_tab2.id() {
-                        navigate_external(
-                            "https://www.facebook.com/",
-                            true,
-                            &mut cfg,
-                            &mut current_url,
-                            &desired_zoom,
-                            &webview,
-                        );
+                        navigate_external("https://www.facebook.com/", false, &mut cfg, &mut current_url, &desired_zoom, &webview);
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_tab3.id() {
-                        navigate_external(
-                            "https://www.threads.com/",
-                            true,
-                            &mut cfg,
-                            &mut current_url,
-                            &desired_zoom,
-                            &webview,
-                        );
+                        navigate_external("https://www.threads.com/", false, &mut cfg, &mut current_url, &desired_zoom, &webview);
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_tab4.id() {
-                        navigate_external(
-                            "https://www.youtube.com/shorts",
-                            true,
-                            &mut cfg,
-                            &mut current_url,
-                            &desired_zoom,
-                            &webview,
-                        );
+                        navigate_external("https://www.youtube.com/shorts", false, &mut cfg, &mut current_url, &desired_zoom, &webview);
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_tab5.id() {
-                        navigate_external(
-                            "https://www.youtube.com/",
-                            true,
-                            &mut cfg,
-                            &mut current_url,
-                            &desired_zoom,
-                            &webview,
-                        );
+                        navigate_external("https://www.youtube.com/", false, &mut cfg, &mut current_url, &desired_zoom, &webview);
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_tab6.id() {
-                        navigate_external(
-                            "https://www.tiktok.com/foryou",
-                            true,
-                            &mut cfg,
-                            &mut current_url,
-                            &desired_zoom,
-                            &webview,
-                        );
+                        navigate_external("https://www.tiktok.com/foryou", false, &mut cfg, &mut current_url, &desired_zoom, &webview);
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_auto_scroll.id() {
                         cfg.auto_scroll = !cfg.auto_scroll;
                         save_config(&cfg);
                         config_dirty_since = None;
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1221,12 +1384,14 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if hk_ev.id == hk_curtain.id() {
                         manual_curtain = !manual_curtain;
                         let new_c_on = effective_curtain(&cfg, manual_curtain, cursor_inside);
                         apply_effective_mute(&webview, &cfg, !is_visible, new_c_on, d_inv);
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1234,13 +1399,15 @@ fn main() {
                             new_c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if hk_ev.id == hk_mute.id() {
                         cfg.muted = !cfg.muted;
                         apply_effective_mute(&webview, &cfg, !is_visible, c_on, d_inv);
                         save_config(&cfg);
                         config_dirty_since = None;
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1248,12 +1415,14 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if hk_ev.id == hk_low_color.id() {
                         cfg.low_color = !cfg.low_color;
                         save_config(&cfg);
                         config_dirty_since = None;
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1261,6 +1430,7 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if hk_ev.id == hk_fullscreen.id() {
                         if !is_visible {
@@ -1274,8 +1444,9 @@ fn main() {
                                 d_inv,
                             );
                         }
-                        toggle_fullscreen(&mut is_fullscreen, &window, &cfg);
-                        sync_webview(
+                        toggle_fullscreen(&mut is_fullscreen, &window, &topbar_wv, &webview, &cfg);
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1283,12 +1454,14 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if hk_ev.id == hk_dim_down.id() {
                         cfg.opacity = cfg.opacity.saturating_sub(10).max(25);
                         apply_effective_opacity(hwnd_raw, &cfg, true);
                         config_dirty_since.get_or_insert_with(Instant::now);
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1296,12 +1469,14 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if hk_ev.id == hk_dim_up.id() {
                         cfg.opacity = (cfg.opacity + 10).min(100);
                         apply_effective_opacity(hwnd_raw, &cfg, true);
                         config_dirty_since.get_or_insert_with(Instant::now);
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1309,12 +1484,14 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if hk_ev.id == hk_vol_down.id() {
                         cfg.volume = cfg.volume.saturating_sub(10);
                         apply_effective_mute(&webview, &cfg, !is_visible, c_on, d_inv);
                         config_dirty_since.get_or_insert_with(Instant::now);
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1322,6 +1499,7 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if hk_ev.id == hk_vol_up.id() {
                         cfg.volume = (cfg.volume + 10).min(100);
@@ -1330,7 +1508,8 @@ fn main() {
                         }
                         apply_effective_mute(&webview, &cfg, !is_visible, c_on, d_inv);
                         config_dirty_since.get_or_insert_with(Instant::now);
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1338,6 +1517,7 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     }
                 }
@@ -1432,8 +1612,9 @@ fn main() {
                                 d_inv,
                             );
                         }
-                        toggle_fullscreen(&mut is_fullscreen, &window, &cfg);
-                        sync_webview(
+                        toggle_fullscreen(&mut is_fullscreen, &window, &topbar_wv, &webview, &cfg);
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1441,12 +1622,14 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if menu_ev.id == item_curtain.id() {
                         manual_curtain = !manual_curtain;
                         let new_c_on = effective_curtain(&cfg, manual_curtain, cursor_inside);
                         apply_effective_mute(&webview, &cfg, !is_visible, new_c_on, d_inv);
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1454,12 +1637,14 @@ fn main() {
                             new_c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if menu_ev.id == item_auto.id() {
                         cfg.auto_scroll = !cfg.auto_scroll;
                         save_config(&cfg);
                         config_dirty_since = None;
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1467,13 +1652,15 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if menu_ev.id == item_mute.id() {
                         cfg.muted = !cfg.muted;
                         apply_effective_mute(&webview, &cfg, !is_visible, c_on, d_inv);
                         save_config(&cfg);
                         config_dirty_since = None;
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1481,12 +1668,14 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if menu_ev.id == item_low_color.id() {
                         cfg.low_color = !cfg.low_color;
                         save_config(&cfg);
                         config_dirty_since = None;
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1494,13 +1683,15 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if menu_ev.id == item_pin.id() {
                         cfg.always_on_top = !cfg.always_on_top;
                         window.set_always_on_top(cfg.always_on_top);
                         save_config(&cfg);
                         config_dirty_since = None;
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1508,13 +1699,15 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if menu_ev.id == item_adblock.id() {
                         cfg.adblock_enabled = !cfg.adblock_enabled;
                         adblock_flag.store(cfg.adblock_enabled, Ordering::Relaxed);
                         save_config(&cfg);
                         config_dirty_since = None;
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1522,6 +1715,7 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if menu_ev.id == item_taskbar.id() {
                         cfg.skip_taskbar = !cfg.skip_taskbar;
@@ -1529,7 +1723,8 @@ fn main() {
                         let _ = window.set_skip_taskbar(cfg.skip_taskbar);
                         save_config(&cfg);
                         config_dirty_since = None;
-                        sync_webview(
+                        sync_all(
+                            &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
@@ -1537,6 +1732,7 @@ fn main() {
                             c_on,
                             d_on,
                             is_fullscreen,
+                            license.is_valid(),
                         );
                     } else if menu_ev.id == item_center.id() {
                         window.set_outer_position(LogicalPosition::new(100.0, 80.0));

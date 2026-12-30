@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 pub const WELCOME_URL: &str = "http://minisurf.localhost/welcome";
 pub const SETTINGS_URL: &str = "http://minisurf.localhost/welcome#settings";
+pub const TOPBAR_URL: &str = "http://minisurf.localhost/topbar";
 
 pub fn is_internal_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
