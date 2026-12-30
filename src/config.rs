@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 pub const WELCOME_URL: &str = "http://minisurf.localhost/welcome";
 pub const SETTINGS_URL: &str = "http://minisurf.localhost/welcome#settings";
-pub const TOPBAR_URL: &str = "http://minisurf.localhost/topbar";
 
 pub fn is_internal_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
@@ -28,7 +27,6 @@ pub struct AppConfig {
     pub zoom: f64,            // fallback zoom 0.5..=1.5
     pub site_zooms: HashMap<String, f64>,
     pub compact_mode: bool,
-    pub adblock_enabled: bool,
     pub muted: bool,
     pub volume: u8,           // 0..=100
     pub low_color: bool,
@@ -54,7 +52,6 @@ impl Default for AppConfig {
             zoom: 0.85,
             site_zooms: HashMap::new(),
             compact_mode: true,
-            adblock_enabled: true,
             muted: false,
             volume: 70,
             low_color: false,
@@ -79,6 +76,7 @@ pub fn data_dir() -> PathBuf {
     #[cfg(windows)]
     {
         if let Some(appdata) = std::env::var_os("APPDATA") {
+            // Keep the original folder: it holds logins, settings and the license
             let dir = PathBuf::from(appdata).join("mini-surf");
             let _ = fs::create_dir_all(&dir);
             return dir;
@@ -95,15 +93,6 @@ pub fn config_path() -> PathBuf {
 
 pub fn license_path() -> PathBuf {
     data_dir().join("license.dat")
-}
-
-pub fn extensions_dir() -> PathBuf {
-    // Check next to exe first, fallback to current working dir (useful during `cargo run`)
-    let beside_exe = app_dir().join("extensions");
-    if beside_exe.exists() {
-        return beside_exe;
-    }
-    PathBuf::from("extensions")
 }
 
 pub fn site_key_for_url(url: &str) -> &'static str {

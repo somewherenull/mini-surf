@@ -11,7 +11,7 @@ if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
     $version = '0.1.0'
 }
 
-Write-Host "=== 1. Build mini-surf release (v$version) ===" -ForegroundColor Cyan
+Write-Host "=== 1. Build QSurf release (v$version) ===" -ForegroundColor Cyan
 cargo build --release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -31,10 +31,10 @@ if (-not $makensis) {
 New-Item -ItemType Directory -Force -Path (Join-Path $root 'dist') | Out-Null
 
 Write-Host "=== 2. Dong goi bo cai NSIS ===" -ForegroundColor Cyan
-& $makensis "/INPUTCHARSET" "UTF8" "/DAPP_VERSION=$version" (Join-Path $root 'installer\mini-surf.nsi')
+& $makensis "/INPUTCHARSET" "UTF8" "/DAPP_VERSION=$version" (Join-Path $root 'installer\qsurf.nsi')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$outExe = Join-Path $root "dist\Mini-Surf_${version}_x64-setup.exe"
+$outExe = Join-Path $root "dist\QSurf_${version}_x64-setup.exe"
 Write-Host ""
 Write-Host "Hoan tat bo cai: $outExe" -ForegroundColor Green
 Get-Item $outExe | Select-Object FullName, Length, LastWriteTime

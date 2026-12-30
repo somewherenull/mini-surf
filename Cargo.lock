@@ -1414,24 +1414,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mini-surf"
-version = "0.1.0"
-dependencies = [
- "dpi",
- "global-hotkey",
- "q-license",
- "serde",
- "serde_json",
- "tao",
- "tray-icon",
- "webview2-com",
- "windows",
- "windows-core",
- "winresource",
- "wry",
-]
-
-[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2001,6 +1983,24 @@ dependencies = [
  "sha2 0.10.9",
  "ureq",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "qsurf"
+version = "0.1.0"
+dependencies = [
+ "dpi",
+ "global-hotkey",
+ "q-license",
+ "serde",
+ "serde_json",
+ "tao",
+ "tray-icon",
+ "webview2-com",
+ "windows",
+ "windows-core",
+ "winresource",
+ "wry",
 ]
 
 [[package]]

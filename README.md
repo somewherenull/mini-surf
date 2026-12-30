@@ -1,4 +1,4 @@
-# Mini-Surf (V2 — Single WebView2)
+# QSurf (V2 — Single WebView2)
 
 Trình duyệt mini siêu nhẹ chạy trên Windows (`tao` + `wry` + **1 WebView2 duy nhất**, file `.exe` chỉ ~0.76 MB) tối ưu để lướt **Facebook Reels, Facebook Feed, YouTube Shorts, TikTok** gọn đẹp và kín đáo khi làm việc.
 
@@ -14,7 +14,6 @@ Trình duyệt mini siêu nhẹ chạy trên Windows (`tao` + `wry` + **1 WebVie
   * **Màn che Terminal giả lập (`Alt + W` hoặc bật *Che khi rời*):** Phủ lớp cửa sổ `TERMINAL / VITE` giống VS Code + tự Pause & Mute video ngay lập tức.
   * **Dịu màu (`Alt + G`):** Giảm độ rực màu video cho hòa với nền IDE tối.
   * **Kéo cửa sổ cực tiện:** Giữ **`Alt` + kéo chuột** ở bất kỳ đâu trong cửa sổ hoặc kéo thanh đầu trang / thanh nổi.
-* **Chặn quảng cáo 3 lớp:** Tầng mạng WebView2 + [adblock.js](adblock.js) lọc Facebook/Reels/Shorts/TikTok + tự nạp extension MV3 unpacked trong `extensions/<tên-ext>/manifest.json`.
 
 ## Phím tắt toàn cục
 | Phím tắt | Tác dụng |

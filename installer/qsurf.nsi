@@ -1,16 +1,17 @@
 ﻿!include "MUI2.nsh"
+!include "LogicLib.nsh"
 
 !ifndef APP_VERSION
   !define APP_VERSION "0.1.0"
 !endif
 
-!define APP_NAME "Mini-Surf"
-!define APP_EXE "mini-surf.exe"
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mini-Surf"
+!define APP_NAME "QSurf"
+!define APP_EXE "QSurf.exe"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\QSurf"
 
 Name "${APP_NAME} ${APP_VERSION}"
-OutFile "..\dist\Mini-Surf_${APP_VERSION}_x64-setup.exe"
-InstallDir "$LOCALAPPDATA\Programs\Mini-Surf"
+OutFile "..\dist\QSurf_${APP_VERSION}_x64-setup.exe"
+InstallDir "$LOCALAPPDATA\Programs\QSurf"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -33,18 +34,35 @@ Unicode true
 !insertmacro MUI_LANGUAGE "Vietnamese"
 !insertmacro MUI_LANGUAGE "English"
 
+!macro RemoveOldApp NAME EXE
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "InstallLocation"
+  ${If} $0 != ""
+    nsExec::ExecToLog 'taskkill /F /IM "${EXE}"'
+    Sleep 500
+    Delete "$0\${EXE}"
+    Delete "$0\Uninstall.exe"
+    Delete "$0\extensions\README.txt"
+    RMDir "$0\extensions"
+    RMDir "$0"
+    Delete "$SMPROGRAMS\${NAME}.lnk"
+    Delete "$DESKTOP\${NAME}.lnk"
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}"
+  ${EndIf}
+!macroend
+
 Section "Install"
   SetOutPath "$INSTDIR"
 
-  ; Đóng mini-surf nếu đang chạy để cài đè không bị lock file
+  ; Đóng app nếu đang chạy để cài đè không bị lock file
   nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}"'
+
+  ; Gỡ bản mang tên cũ (dữ liệu trong %APPDATA%\mini-surf được giữ nguyên)
+  !insertmacro RemoveOldApp "Mini-Surf" "mini-surf.exe"
+  !insertmacro RemoveOldApp "QSuft" "QSuft.exe"
+  SetOutPath "$INSTDIR"
 
   File "..\target\release\${APP_EXE}"
 
-  SetOutPath "$INSTDIR\extensions"
-  File "..\extensions\README.txt"
-
-  SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   ; Start Menu & Desktop shortcuts
@@ -67,7 +85,6 @@ Section "Uninstall"
   Delete "$DESKTOP\${APP_NAME}.lnk"
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\Uninstall.exe"
-  RMDir /r "$INSTDIR\extensions"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
 SectionEnd

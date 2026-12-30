@@ -1,6 +1,5 @@
-// Mini-Surf Lightweight Content Helper
-// Zero layout overrides, zero MutationObserver scroll jank.
-// Network-level adblock runs natively in WebView2; here we only hide pure ad slots and handle media/curtain/URL sync.
+// QSurf Lightweight Content Helper
+// Zero layout overrides, zero MutationObserver scroll jank: only media/curtain/URL sync.
 (function () {
   if (window !== window.top) return;
   if (location.hostname === "minisurf.localhost") return;
@@ -9,7 +8,6 @@
 
   const init = window.__MINI_SURF_INIT || {};
   const state = {
-    adblock: init.adblock !== false,
     lowColor: !!init.low_color,
     volume: typeof init.volume === "number" ? Math.max(0, Math.min(1, init.volume / 100)) : 0.7,
     appMuted: !!init.muted,
@@ -20,6 +18,7 @@
     dimmed: false,
     lastUserScrollAt: 0,
     lastHref: location.href,
+    loading: false,
   };
 
   function postIpc(payload) {
@@ -49,31 +48,6 @@
     if (style.textContent !== cssText) {
       style.textContent = cssText;
     }
-  }
-
-  // Minimal non-intrusive ad-only CSS (never touches scroll, overflow, navbars, or video sizing)
-  function applyAdHideCss() {
-    if (!state.adblock) {
-      injectStyle("mini-surf-adhide-css", "");
-      return;
-    }
-    let css = "";
-    if (location.hostname.includes("youtube.com")) {
-      css = `
-        ytd-ad-slot-renderer,
-        ytd-promoted-sparkles-web-renderer,
-        ytd-display-ad-renderer,
-        ytd-in-feed-ad-layout-renderer,
-        ytd-banner-promo-renderer,
-        #masthead-ad,
-        #player-ads,
-        .ytp-ad-overlay-container,
-        .ytp-ad-text-overlay {
-          display: none !important;
-        }
-      `;
-    }
-    injectStyle("mini-surf-adhide-css", css);
   }
 
   function applyLowColorCss() {
@@ -110,6 +84,76 @@
     });
     host.addEventListener("click", () => postIpc({ cmd: "set_curtain", active: false }));
     (document.documentElement || document.body).appendChild(host);
+  }
+
+  // Loading screen while a newly opened site warms up (not restarted by navigation inside the same site)
+  const LOADING_MS = 5000;
+  function siteName() {
+    const h = location.hostname;
+    if (h.includes("tiktok.com")) return "TikTok";
+    if (h.includes("youtube.com")) return location.pathname.startsWith("/shorts") ? "Shorts" : "YouTube";
+    if (h.includes("facebook.com")) return location.pathname.startsWith("/reel") ? "Reels" : "Facebook";
+    if (h.includes("threads.")) return "Threads";
+    return "trang";
+  }
+
+  function startLoading() {
+    let sameSite = false;
+    try {
+      sameSite = !!document.referrer && new URL(document.referrer).hostname === location.hostname;
+    } catch (_) {}
+    // Sites like Shorts redirect to themselves mid-load: carry the remaining time over
+    let remaining = LOADING_MS;
+    try {
+      if (sameSite) remaining = Number(sessionStorage.getItem("mini-surf-loading-until")) - Date.now();
+      else sessionStorage.setItem("mini-surf-loading-until", String(Date.now() + LOADING_MS));
+    } catch (_) {
+      if (sameSite) remaining = 0;
+    }
+    state.loading = remaining > 0;
+    postIpc({ cmd: "loading", active: state.loading });
+    if (!state.loading) return;
+
+    const host = document.createElement("div");
+    host.style.cssText =
+      "position:fixed!important;inset:0!important;z-index:2147483646!important;background:#0f1116!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:14px!important;margin:0!important;";
+    const ring = document.createElement("div");
+    ring.style.cssText =
+      "width:36px;height:36px;box-sizing:border-box;border-radius:50%;border:3px solid #2b3244;border-top-color:#3b82f6;";
+    const label = document.createElement("div");
+    label.textContent = "Đang tải " + siteName() + "...";
+    label.style.cssText = "color:#98a2b3;font:500 13px 'Segoe UI',system-ui,sans-serif;";
+    host.append(ring, label);
+
+    // Sites may rebuild <html> while booting, so keep the overlay attached
+    let done = false;
+    const nativeClearInterval = window.clearInterval; // Facebook replaces it with its own
+    const attach = () => {
+      if (done || !document.documentElement || host.isConnected) return;
+      document.documentElement.appendChild(host);
+      ring.animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], {
+        duration: 800,
+        iterations: Infinity,
+      });
+    };
+    attach();
+    const obs = new MutationObserver(attach);
+    obs.observe(document, { childList: true });
+    const keepAlive = setInterval(attach, 100);
+
+    setTimeout(() => {
+      done = true;
+      host.remove();
+      obs.disconnect();
+      nativeClearInterval.call(window, keepAlive);
+      state.loading = false;
+      document.querySelectorAll("video").forEach((v) => {
+        try {
+          if (!v.paused && v.currentTime < LOADING_MS / 1000 + 1) v.currentTime = 0;
+        } catch (_) {}
+      });
+      postIpc({ cmd: "loading", active: false });
+    }, remaining);
   }
 
   // Media pause/resume on hide or curtain
@@ -171,7 +215,6 @@
     if (location.href !== state.lastHref) {
       state.lastHref = location.href;
       postIpc({ cmd: "url_changed", url: location.href });
-      applyAdHideCss();
     }
   }
   const origPush = history.pushState;
@@ -214,7 +257,7 @@
       return;
     }
     feedRafId = requestAnimationFrame(tickFeedAutoScroll);
-    if (Date.now() - state.lastUserScrollAt < 3000) {
+    if (state.loading || Date.now() - state.lastUserScrollAt < 3000) {
       lastFrameTs = ts;
       return;
     }
@@ -250,10 +293,6 @@
       }
     }
     if (typeof next.muted === "boolean") state.appMuted = next.muted;
-    if (typeof next.adblock === "boolean") {
-      state.adblock = next.adblock;
-      applyAdHideCss();
-    }
     if (typeof next.low_color === "boolean") {
       state.lowColor = next.low_color;
       applyLowColorCss();
@@ -280,8 +319,9 @@
     else if (!nowHiddenMedia && wasHiddenMedia) window.__MINI_SURF_RESUME_CURTAIN();
   };
 
+  startLoading();
+
   function boot() {
-    applyAdHideCss();
     applyLowColorCss();
     syncAutoScroll();
   }

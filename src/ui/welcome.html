@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Mini-Surf</title>
+  <title>QSurf</title>
   <style>
     :root {
       --bg: #0f1116;
@@ -491,7 +491,7 @@
     /* Quick Toggles on Home */
     .chip-grid {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 8px;
     }
     .chip-btn {
@@ -523,12 +523,6 @@
       background: var(--amber-soft);
       border-color: rgba(245, 158, 11, 0.45);
       color: #fde68a;
-    }
-    .chip-pill {
-      margin-left: auto;
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      color: var(--green);
     }
     .chip-dot {
       margin-left: auto;
@@ -579,14 +573,6 @@
       background: rgba(255, 255, 255, 0.07);
       border: 1px solid var(--border);
       color: var(--text-muted);
-    }
-    .count-tag {
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      padding: 1px 6px;
-      border-radius: 99px;
-      background: var(--green-soft);
-      color: #86efac;
     }
 
     /* Clean Accessible Toggle Switch */
@@ -816,7 +802,7 @@
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <div class="brand">
             <span class="brand-badge">&gt;_</span>
-            <span class="brand-name">Mini-Surf</span>
+            <span class="brand-name">QSurf</span>
           </div>
           <nav class="tabs" aria-label="Điều hướng chính">
             <button class="tab-btn active" id="tabHome" type="button">Trang chủ</button>
@@ -860,10 +846,6 @@
                 <button class="chip-btn" id="chipAutoScroll" type="button">
                   <span>Tự cuộn</span>
                   <span class="chip-dot"></span>
-                </button>
-                <button class="chip-btn" id="chipAdblock" type="button">
-                  <span>Chặn QC</span>
-                  <span class="chip-pill" id="homeAdCount">0</span>
                 </button>
                 <button class="chip-btn" id="chipLowColor" type="button">
                   <span>Dịu màu</span>
@@ -921,14 +903,6 @@
                   <button class="seg-btn" data-speed="2" type="button">Vừa</button>
                   <button class="seg-btn" data-speed="3" type="button">Nhanh</button>
                 </div>
-              </div>
-
-              <div class="setting-row">
-                <div class="setting-label">
-                  <div class="setting-name">Chặn quảng cáo 3 lớp <span class="count-tag" id="setAdCount">0 đã chặn</span></div>
-                  <div class="setting-desc">Lọc mạng WebView2 + ẩn bài tài trợ &amp; tự bỏ qua QC</div>
-                </div>
-                <button class="switch" id="swAdblock" type="button" role="switch" aria-checked="true" aria-label="Bật chặn quảng cáo"></button>
               </div>
 
               <div class="setting-row">
@@ -1064,10 +1038,10 @@
   </div>
 
   <!-- In-app License Activation Overlay (locked in Rust backend until verified) -->
-  <div class="license-overlay" id="licenseOverlay" role="dialog" aria-modal="true" aria-label="Kích hoạt bản quyền Mini-Surf">
+  <div class="license-overlay" id="licenseOverlay" role="dialog" aria-modal="true" aria-label="Kích hoạt bản quyền QSurf">
     <form class="license-card" id="licenseForm">
       <div>
-        <div class="license-title">Kích hoạt bản quyền Mini-Surf</div>
+        <div class="license-title">Kích hoạt bản quyền QSurf</div>
         <div class="license-desc">Nhập license key hợp lệ để mở khóa ứng dụng trên thiết bị này.</div>
       </div>
       <label class="license-label">
@@ -1114,8 +1088,6 @@
       const init = window.__MINI_SURF_INIT || {};
       const state = {
         last_url: init.last_url || "https://www.facebook.com/reel",
-        adblock: init.adblock !== false,
-        ad_count: 0,
         muted: !!init.muted,
         volume: typeof init.volume === "number" ? init.volume : 70,
         pinned: init.pinned !== false,
@@ -1139,11 +1111,6 @@
             window.ipc.postMessage(JSON.stringify(payload));
           }
         } catch (_) {}
-      }
-
-      function formatCount(n) {
-        if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
-        return String(n);
       }
 
       // Alt + Left-click drag anywhere
@@ -1285,13 +1252,11 @@
 
       // Home quick chips
       document.getElementById("chipAutoScroll").addEventListener("click", () => send({ cmd: "toggle_auto_scroll" }));
-      document.getElementById("chipAdblock").addEventListener("click", () => send({ cmd: "toggle_adblock" }));
       document.getElementById("chipLowColor").addEventListener("click", () => send({ cmd: "toggle_low_color" }));
       document.getElementById("chipMute").addEventListener("click", () => send({ cmd: "toggle_mute" }));
 
       // Settings switches & buttons
       document.getElementById("swAutoScroll").addEventListener("click", () => send({ cmd: "toggle_auto_scroll" }));
-      document.getElementById("swAdblock").addEventListener("click", () => send({ cmd: "toggle_adblock" }));
       document.getElementById("swCompact").addEventListener("click", () => send({ cmd: "toggle_compact" }));
       document.getElementById("swAutoDim").addEventListener("click", () => send({ cmd: "toggle_auto_dim" }));
       document.getElementById("swLowColor").addEventListener("click", () => send({ cmd: "toggle_low_color" }));
@@ -1394,14 +1359,11 @@
 
         // Home quick chips
         document.getElementById("chipAutoScroll").classList.toggle("on", state.auto_scroll);
-        document.getElementById("chipAdblock").classList.toggle("on", state.adblock);
-        document.getElementById("homeAdCount").textContent = formatCount(state.ad_count);
         document.getElementById("chipLowColor").classList.toggle("on", state.low_color);
         renderMuteControls();
 
         // Settings switches
         setSwitch("swAutoScroll", state.auto_scroll);
-        setSwitch("swAdblock", state.adblock);
         setSwitch("swCompact", state.compact);
         setSwitch("swAutoDim", state.auto_dim);
         setSwitch("swLowColor", state.low_color);
@@ -1409,8 +1371,6 @@
         setSwitch("swTaskbar", state.skip_taskbar);
         setSwitch("swStealth", state.stealth_peek);
         setSwitch("swOpenWelcome", state.open_welcome_on_start);
-
-        document.getElementById("setAdCount").textContent = formatCount(state.ad_count) + " đã chặn";
 
         // Speed segmented control
         document.querySelectorAll("#segSpeed .seg-btn").forEach((b) => {

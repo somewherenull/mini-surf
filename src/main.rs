@@ -1,14 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![allow(non_snake_case)] // binary is named QSurf
 
-mod adblock;
 mod config;
+mod content;
 mod icon;
 #[cfg(windows)]
 mod win32;
 
 use config::{
-    data_dir, extensions_dir, is_internal_url, license_path, load_config, save_config, AppConfig,
-    SETTINGS_URL, TOPBAR_URL, WELCOME_URL,
+    data_dir, is_internal_url, license_path, load_config, save_config, AppConfig,
+    SETTINGS_URL, WELCOME_URL,
 };
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -27,17 +28,27 @@ use wry::http::Response;
 use wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder};
 
 const TOPBAR_HEIGHT: f64 = 40.0;
+const SLEEP_AFTER_HIDDEN: Duration = Duration::from_secs(10);
+
+// wry defaults, plus two GPU features whose first use freezes the page on hybrid-GPU laptops:
+// hardware video encoding (`new RTCPeerConnection()`, ~6s) and WebGPU (site feature probes, ~2.7s).
+// Both WebViews must use identical args.
+#[cfg(windows)]
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,WebGPUService \
+    --autoplay-policy=no-user-gesture-required --disable-accelerated-video-encode";
 
 #[cfg(windows)]
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 #[cfg(windows)]
-use wry::{ScrollBarStyle, Theme, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{MemoryUsageLevel, ScrollBarStyle, Theme, WebViewBuilderExtWindows, WebViewExtWindows};
+
+// Page loading screen is up: keep the site silent behind it.
+static PAGE_LOADING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug)]
 enum UserEvent {
     Ipc(String),
     Navigate(String),
-    AdBlocked(u64),
     HotKey(GlobalHotKeyEvent),
     Tray(TrayIconEvent),
     TrayMenu(MenuEvent),
@@ -63,8 +74,7 @@ enum WebCommand {
     GoBack,
     Reload,
     UrlChanged { url: String },
-    AdBlocked { delta: u64 },
-    ToggleAdblock,
+    Loading { active: bool },
     ToggleMute,
     SetMute { muted: bool },
     SetVolume { value: u8 },
@@ -111,12 +121,29 @@ fn layout_webviews(window: &tao::window::Window, topbar: &WebView, content: &Web
     }
 }
 
+/// Freeze both WebViews and let WebView2 hand memory back while the window is hidden.
+fn set_asleep(topbar: &WebView, content: &WebView, asleep: bool) {
+    for wv in [topbar, content] {
+        let _ = wv.set_visible(!asleep);
+        #[cfg(windows)]
+        {
+            let _ = wv.set_memory_usage_level(if asleep {
+                MemoryUsageLevel::Low
+            } else {
+                MemoryUsageLevel::Normal
+            });
+            if asleep {
+                win32::suspend_webview(&wv.controller());
+            }
+        }
+    }
+}
+
 fn sync_all(
     topbar: &WebView,
     webview: &WebView,
     cfg: &AppConfig,
     current_url: &str,
-    ad_count: u64,
     curtain_active: bool,
     dimmed: bool,
     fullscreen: bool,
@@ -126,8 +153,6 @@ fn sync_all(
         "url": current_url,
         "last_url": cfg.last_url,
         "is_home": is_internal_url(current_url),
-        "adblock": cfg.adblock_enabled,
-        "ad_count": ad_count,
         "muted": cfg.muted,
         "volume": cfg.volume,
         "pinned": cfg.always_on_top,
@@ -184,7 +209,8 @@ fn apply_effective_mute(
     #[cfg(windows)]
     {
         let should_mute =
-            cfg.muted || cfg.volume == 0 || hidden || curtain_active || dimmed_invisible;
+            cfg.muted || cfg.volume == 0 || hidden || curtain_active || dimmed_invisible
+                || PAGE_LOADING.load(Ordering::Relaxed);
         win32::set_webview_muted(&webview.controller(), should_mute);
     }
     #[cfg(not(windows))]
@@ -205,6 +231,7 @@ fn sync_license_view(webview: &WebView, status: &q_license::LicenseStatus, error
 fn main() {
     let mut cfg = load_config();
     let license = Arc::new(q_license::LicenseManager::new(
+        // Keep the original id: issued keys are bound to it
         q_license::LicenseConfig::for_app("mini-surf", env!("CARGO_PKG_VERSION"), license_path()),
     ));
 
@@ -275,29 +302,15 @@ fn main() {
     // 1) Fixed 40px native app Top Bar (always on top, never overlaps websites)
     // 2) Clean Content WebView below y=40 (websites render untouched from top bar downward!)
     let mut web_ctx = WebContext::new(Some(data_dir().join("browser-profile")));
-    let init_script = adblock::build_init_script(&cfg);
+    let init_script = content::build_init_script(&cfg);
 
     let init_logical: LogicalSize<f64> = window.inner_size().to_logical(window.scale_factor());
 
     let topbar_ipc_proxy = proxy.clone();
     let topbar_wv = {
         let builder = WebViewBuilder::new_with_web_context(&mut web_ctx)
-            .with_custom_protocol("minisurf".to_string(), move |_webview_id, request| {
-                let path = request.uri().path();
-                let html = if path.starts_with("/topbar") {
-                    adblock::TOPBAR_HTML
-                } else {
-                    adblock::WELCOME_HTML
-                };
-                Response::builder()
-                    .status(200)
-                    .header("Content-Type", "text/html; charset=utf-8")
-                    .header("Cache-Control", "no-store")
-                    .body(Cow::Borrowed(html.as_bytes()))
-                    .unwrap()
-            })
             .with_bounds(topbar_rect(init_logical.width))
-            .with_url(TOPBAR_URL)
+            .with_html(content::TOPBAR_HTML)
             .with_ipc_handler(move |req| {
                 let _ = topbar_ipc_proxy.send_event(UserEvent::Ipc(req.body().clone()));
             });
@@ -305,7 +318,8 @@ fn main() {
         #[cfg(windows)]
         let builder = builder
             .with_theme(Theme::Dark)
-            .with_scroll_bar_style(ScrollBarStyle::FluentOverlay);
+            .with_scroll_bar_style(ScrollBarStyle::FluentOverlay)
+            .with_additional_browser_args(BROWSER_ARGS);
 
         builder.build_as_child(&window).expect("create topbar webview")
     };
@@ -315,18 +329,12 @@ fn main() {
     let license_newwin = Arc::clone(&license);
     let webview = {
         let builder = WebViewBuilder::new_with_web_context(&mut web_ctx)
-            .with_custom_protocol("minisurf".to_string(), move |_webview_id, request| {
-                let path = request.uri().path();
-                let html = if path.starts_with("/topbar") {
-                    adblock::TOPBAR_HTML
-                } else {
-                    adblock::WELCOME_HTML
-                };
+            .with_custom_protocol("minisurf".to_string(), move |_webview_id, _request| {
                 Response::builder()
                     .status(200)
                     .header("Content-Type", "text/html; charset=utf-8")
                     .header("Cache-Control", "no-store")
-                    .body(Cow::Borrowed(html.as_bytes()))
+                    .body(Cow::Borrowed(content::WELCOME_HTML.as_bytes()))
                     .unwrap()
             })
             .with_bounds(content_rect(init_logical.width, init_logical.height))
@@ -348,7 +356,7 @@ fn main() {
         let builder = builder
             .with_theme(Theme::Dark)
             .with_scroll_bar_style(ScrollBarStyle::FluentOverlay)
-            .with_browser_extensions_enabled(true);
+            .with_additional_browser_args(BROWSER_ARGS);
 
         builder.build_as_child(&window).expect("create content webview")
     };
@@ -360,8 +368,6 @@ fn main() {
     let _ = webview.zoom(initial_zoom);
     apply_effective_opacity(hwnd_raw, &cfg, true);
 
-    let adblock_flag = Arc::new(AtomicBool::new(cfg.adblock_enabled));
-    let ad_count = Arc::new(AtomicU64::new(0));
     let desired_zoom = Arc::new(AtomicU64::new(initial_zoom.to_bits()));
 
     #[cfg(windows)]
@@ -370,17 +376,7 @@ fn main() {
         win32::set_webview_dark_background(&controller);
         win32::attach_zoom_lock(&controller, Arc::clone(&desired_zoom));
         win32::set_webview_muted(&controller, cfg.muted);
-
-        let net_proxy = proxy.clone();
-        win32::attach_network_adblocker(&controller, Arc::clone(&adblock_flag), move || {
-            let _ = net_proxy.send_event(UserEvent::AdBlocked(1));
-        });
-
-        if license.is_valid() {
-            win32::load_unpacked_extensions(&controller, &extensions_dir());
-        }
     }
-    let mut extensions_loaded = license.is_valid();
 
     // Global hotkeys
     let hotkey_manager = GlobalHotKeyManager::new().ok();
@@ -439,7 +435,6 @@ fn main() {
     let item_mute = MenuItem::new("Tắt / Bật tiếng (Alt+M)", true, None);
     let item_low_color = MenuItem::new("Bật / Tắt dịu màu (Alt+G)", true, None);
     let item_pin = MenuItem::new("Bật / Tắt ghim trên cùng", true, None);
-    let item_adblock = MenuItem::new("Bật / Tắt chặn quảng cáo", true, None);
     let item_taskbar = MenuItem::new("Ẩn / Hiện icon Taskbar", true, None);
     let item_center = MenuItem::new("Đưa cửa sổ về giữa màn hình", true, None);
     let item_quit = MenuItem::new("Thoát", true, None);
@@ -455,7 +450,6 @@ fn main() {
         &item_mute,
         &item_low_color,
         &item_pin,
-        &item_adblock,
         &item_taskbar,
         &PredefinedMenuItem::separator(),
         &item_center,
@@ -503,7 +497,8 @@ fn main() {
     let mut manual_curtain = false;
     let mut current_url = initial_url;
     let mut config_dirty_since: Option<Instant> = None;
-    let mut last_ad_sync = Instant::now() - Duration::from_secs(10);
+    let mut hidden_since: Option<Instant> = None;
+    let mut asleep = false;
 
     let effective_curtain = |cfg: &AppConfig, manual: bool, inside: bool| -> bool {
         manual || (cfg.stealth_peek && !inside)
@@ -669,18 +664,12 @@ fn main() {
             Event::UserEvent(user_event) => match user_event {
                 UserEvent::LicenseResult { ok, status, error } => {
                     if ok && license.is_valid() {
-                        if !extensions_loaded {
-                            #[cfg(windows)]
-                            win32::load_unpacked_extensions(&webview.controller(), &extensions_dir());
-                            extensions_loaded = true;
-                        }
                         sync_license_view(&webview, &status, None);
                         sync_all(
                             &topbar_wv,
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -723,7 +712,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -739,7 +727,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -782,7 +769,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -837,7 +823,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -867,7 +852,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -886,7 +870,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -903,6 +886,10 @@ fn main() {
                                     let _ = webview.evaluate_script("location.reload();");
                                 }
                             }
+                            WebCommand::Loading { active } => {
+                                PAGE_LOADING.store(active, Ordering::Relaxed);
+                                apply_effective_mute(&webview, &cfg, !is_visible, c_on, d_inv);
+                            }
                             WebCommand::UrlChanged { url } => {
                                 if (url.starts_with("http://") || url.starts_with("https://"))
                                     && !is_internal_url(&url)
@@ -918,37 +905,12 @@ fn main() {
                                         &webview,
                                         &cfg,
                                         &current_url,
-                                        ad_count.load(Ordering::Relaxed),
                                         c_on,
                                         d_on,
                                         is_fullscreen,
                                         license.is_valid(),
                                     );
                                 }
-                            }
-                            WebCommand::AdBlocked { delta } => {
-                                let total = ad_count.fetch_add(delta, Ordering::Relaxed) + delta;
-                                if last_ad_sync.elapsed() >= Duration::from_millis(1500) {
-                                    last_ad_sync = Instant::now();
-                                    sync_all(&topbar_wv, &webview, &cfg, &current_url, total, c_on, d_on, is_fullscreen, license.is_valid());
-                                }
-                            }
-                            WebCommand::ToggleAdblock => {
-                                cfg.adblock_enabled = !cfg.adblock_enabled;
-                                adblock_flag.store(cfg.adblock_enabled, Ordering::Relaxed);
-                                save_config(&cfg);
-                                config_dirty_since = None;
-                                sync_all(
-                                    &topbar_wv,
-                                    &webview,
-                                    &cfg,
-                                    &current_url,
-                                    ad_count.load(Ordering::Relaxed),
-                                    c_on,
-                                    d_on,
-                                    is_fullscreen,
-                                    license.is_valid(),
-                                );
                             }
                             WebCommand::ToggleMute => {
                                 cfg.muted = !cfg.muted;
@@ -960,7 +922,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -977,7 +938,6 @@ fn main() {
                                         &webview,
                                         &cfg,
                                         &current_url,
-                                        ad_count.load(Ordering::Relaxed),
                                         c_on,
                                         d_on,
                                         is_fullscreen,
@@ -1001,7 +961,6 @@ fn main() {
                                         &webview,
                                         &cfg,
                                         &current_url,
-                                        ad_count.load(Ordering::Relaxed),
                                         c_on,
                                         d_on,
                                         is_fullscreen,
@@ -1019,7 +978,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -1041,7 +999,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     new_d_on,
                                     is_fullscreen,
@@ -1057,7 +1014,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -1073,7 +1029,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -1089,7 +1044,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -1110,7 +1064,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     new_c_on,
                                     d_on,
                                     is_fullscreen,
@@ -1128,7 +1081,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -1144,7 +1096,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -1161,7 +1112,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     new_c_on,
                                     d_on,
                                     is_fullscreen,
@@ -1178,7 +1128,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     new_c_on,
                                     d_on,
                                     is_fullscreen,
@@ -1194,7 +1143,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -1239,7 +1187,6 @@ fn main() {
                                     &webview,
                                     &cfg,
                                     &current_url,
-                                    ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
                                     is_fullscreen,
@@ -1274,14 +1221,6 @@ fn main() {
                     );
                 }
 
-                UserEvent::AdBlocked(delta) => {
-                    let total = ad_count.fetch_add(delta, Ordering::Relaxed) + delta;
-                    if last_ad_sync.elapsed() >= Duration::from_millis(1500) {
-                        last_ad_sync = Instant::now();
-                        sync_all(&topbar_wv, &webview, &cfg, &current_url, total, c_on, d_on, is_fullscreen, license.is_valid());
-                    }
-                }
-
                 UserEvent::HoverChanged(inside) => {
                     cursor_inside = inside;
                     let new_c_on = effective_curtain(&cfg, manual_curtain, cursor_inside);
@@ -1294,7 +1233,6 @@ fn main() {
                         &webview,
                         &cfg,
                         &current_url,
-                        ad_count.load(Ordering::Relaxed),
                         new_c_on,
                         new_d_on,
                         is_fullscreen,
@@ -1343,7 +1281,7 @@ fn main() {
                             );
                         }
                         navigate_home(false, &mut current_url, &desired_zoom, &webview);
-                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_sheet.id() {
                         if is_internal_url(&current_url) {
                             let _ = webview.evaluate_script(
@@ -1351,26 +1289,26 @@ fn main() {
                             );
                         } else {
                             navigate_home(true, &mut current_url, &desired_zoom, &webview);
-                            sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
+                            sync_all(&topbar_wv, &webview, &cfg, &current_url, c_on, d_on, is_fullscreen, license.is_valid());
                         }
                     } else if hk_ev.id == hk_tab1.id() {
                         navigate_external("https://www.facebook.com/reel", false, &mut cfg, &mut current_url, &desired_zoom, &webview);
-                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_tab2.id() {
                         navigate_external("https://www.facebook.com/", false, &mut cfg, &mut current_url, &desired_zoom, &webview);
-                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_tab3.id() {
                         navigate_external("https://www.threads.com/", false, &mut cfg, &mut current_url, &desired_zoom, &webview);
-                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_tab4.id() {
                         navigate_external("https://www.youtube.com/shorts", false, &mut cfg, &mut current_url, &desired_zoom, &webview);
-                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_tab5.id() {
                         navigate_external("https://www.youtube.com/", false, &mut cfg, &mut current_url, &desired_zoom, &webview);
-                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_tab6.id() {
                         navigate_external("https://www.tiktok.com/foryou", false, &mut cfg, &mut current_url, &desired_zoom, &webview);
-                        sync_all(&topbar_wv, &webview, &cfg, &current_url, ad_count.load(Ordering::Relaxed), c_on, d_on, is_fullscreen, license.is_valid());
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, c_on, d_on, is_fullscreen, license.is_valid());
                     } else if hk_ev.id == hk_auto_scroll.id() {
                         cfg.auto_scroll = !cfg.auto_scroll;
                         save_config(&cfg);
@@ -1380,7 +1318,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1395,7 +1332,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             new_c_on,
                             d_on,
                             is_fullscreen,
@@ -1411,7 +1347,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1426,7 +1361,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1450,7 +1384,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1465,7 +1398,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1480,7 +1412,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1495,7 +1426,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1513,7 +1443,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1618,7 +1547,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1633,7 +1561,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             new_c_on,
                             d_on,
                             is_fullscreen,
@@ -1648,7 +1575,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1664,7 +1590,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1679,7 +1604,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1695,23 +1619,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
-                            c_on,
-                            d_on,
-                            is_fullscreen,
-                            license.is_valid(),
-                        );
-                    } else if menu_ev.id == item_adblock.id() {
-                        cfg.adblock_enabled = !cfg.adblock_enabled;
-                        adblock_flag.store(cfg.adblock_enabled, Ordering::Relaxed);
-                        save_config(&cfg);
-                        config_dirty_since = None;
-                        sync_all(
-                            &topbar_wv,
-                            &webview,
-                            &cfg,
-                            &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1728,7 +1635,6 @@ fn main() {
                             &webview,
                             &cfg,
                             &current_url,
-                            ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
                             is_fullscreen,
@@ -1766,17 +1672,32 @@ fn main() {
                         config_dirty_since = None;
                     }
                 }
+
+                if is_visible {
+                    hidden_since = None;
+                    if asleep {
+                        asleep = false;
+                        set_asleep(&topbar_wv, &webview, false);
+                        sync_all(&topbar_wv, &webview, &cfg, &current_url, c_on, d_on, is_fullscreen, license.is_valid());
+                    }
+                } else if !asleep
+                    && hidden_since.get_or_insert_with(Instant::now).elapsed() >= SLEEP_AFTER_HIDDEN
+                {
+                    asleep = true;
+                    set_asleep(&topbar_wv, &webview, true);
+                }
             }
 
             _ => {}
         }
 
         if *control_flow != ControlFlow::Exit {
-            if let Some(dirty_at) = config_dirty_since {
-                *control_flow = ControlFlow::WaitUntil(dirty_at + Duration::from_millis(450));
-            } else {
-                *control_flow = ControlFlow::Wait;
-            }
+            let save_at = config_dirty_since.map(|t| t + Duration::from_millis(450));
+            let sleep_at = hidden_since.filter(|_| !asleep).map(|t| t + SLEEP_AFTER_HIDDEN);
+            *control_flow = match save_at.into_iter().chain(sleep_at).min() {
+                Some(at) => ControlFlow::WaitUntil(at),
+                None => ControlFlow::Wait,
+            };
         }
     });
 }

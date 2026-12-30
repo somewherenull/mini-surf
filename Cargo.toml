@@ -1,8 +1,12 @@
 [package]
-name = "mini-surf"
+name = "qsurf"
 version = "0.1.0"
 edition = "2021"
-description = "Lightweight always-on-top mini browser for Facebook, Reels, Shorts & TikTok with 3-layer adblock"
+description = "Lightweight always-on-top mini browser for Facebook, Reels, Shorts & TikTok"
+
+[[bin]]
+name = "QSurf"
+path = "src/main.rs"
 
 [dependencies]
 tao = "0.38"

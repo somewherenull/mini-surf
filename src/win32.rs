@@ -1,20 +1,13 @@
 #![cfg(windows)]
 
-use crate::adblock::should_block_url;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2BrowserExtension, ICoreWebView2ContentLoadingEventArgs,
-    ICoreWebView2Controller, ICoreWebView2Controller2, ICoreWebView2Environment,
-    ICoreWebView2Profile7, ICoreWebView2ProfileAddBrowserExtensionCompletedHandler,
-    ICoreWebView2ProfileAddBrowserExtensionCompletedHandler_Impl,
-    ICoreWebView2WebResourceRequestedEventArgs, ICoreWebView2_13, ICoreWebView2_8,
-    COREWEBVIEW2_COLOR, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+    ICoreWebView2, ICoreWebView2ContentLoadingEventArgs, ICoreWebView2Controller,
+    ICoreWebView2Controller2, ICoreWebView2_3, ICoreWebView2_8, COREWEBVIEW2_COLOR,
 };
 use webview2_com::{
-    take_pwstr, ContentLoadingEventHandler, WebResourceRequestedEventHandler,
-    ZoomFactorChangedEventHandler,
+    ContentLoadingEventHandler, TrySuspendCompletedHandler, ZoomFactorChangedEventHandler,
 };
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
@@ -25,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowLongW, GetWindowRect, SetLayeredWindowAttributes, SetWindowLongW,
     GWL_EXSTYLE, LWA_ALPHA, WS_EX_LAYERED,
 };
-use windows_core::{implement, w, Interface, PCWSTR, PWSTR};
+use windows_core::Interface;
 
 /// Apply Windows 11 native rounded corners, dark frame, and crisp subtle border (#27272a).
 pub fn apply_win11_style(hwnd_raw: isize) {
@@ -168,124 +161,15 @@ pub fn set_webview_muted(controller: &ICoreWebView2Controller, muted: bool) {
     }
 }
 
-/// Attach WebView2 network-level ad/tracker request blocker.
-pub fn attach_network_adblocker<F>(
-    controller: &ICoreWebView2Controller,
-    adblock_flag: Arc<AtomicBool>,
-    on_blocked: F,
-) where
-    F: Fn() + Send + Sync + 'static,
-{
-    let on_blocked = Arc::new(on_blocked);
+/// Suspend an invisible WebView; it resumes by itself once made visible again.
+pub fn suspend_webview(controller: &ICoreWebView2Controller) {
     unsafe {
-        let Ok(core) = controller.CoreWebView2() else {
-            return;
-        };
-        let env: Option<ICoreWebView2Environment> = core
-            .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2>()
-            .ok()
-            .and_then(|c2| c2.Environment().ok());
-
-        let _ = core.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
-
-        let handler = WebResourceRequestedEventHandler::create(Box::new(
-            move |_webview: Option<ICoreWebView2>,
-                  args: Option<ICoreWebView2WebResourceRequestedEventArgs>| {
-                if !adblock_flag.load(Ordering::Relaxed) {
-                    return Ok(());
-                }
-                let Some(args) = args else { return Ok(()) };
-                let Ok(req) = args.Request() else {
-                    return Ok(());
-                };
-                let mut uri_ptr = PWSTR::null();
-                if req.Uri(&mut uri_ptr).is_ok() {
-                    let uri = take_pwstr(uri_ptr);
-                    if should_block_url(&uri) {
-                        if let Some(ref env) = env {
-                            if let Ok(resp) = env.CreateWebResourceResponse(
-                                None,
-                                204,
-                                w!("No Content"),
-                                w!("Content-Type: text/plain"),
-                            ) {
-                                let _ = args.SetResponse(&resp);
-                                on_blocked();
-                            }
-                        }
-                    }
-                }
-                Ok(())
-            },
-        ));
-
-        let mut token = 0i64;
-        let _ = core.add_WebResourceRequested(&handler, &mut token);
-    }
-}
-
-#[implement(ICoreWebView2ProfileAddBrowserExtensionCompletedHandler)]
-struct ExtensionAddedHandler;
-
-#[allow(non_snake_case)]
-impl ICoreWebView2ProfileAddBrowserExtensionCompletedHandler_Impl for ExtensionAddedHandler_Impl {
-    fn Invoke(
-        &self,
-        _error_code: windows_core::HRESULT,
-        _extension: windows_core::Ref<'_, ICoreWebView2BrowserExtension>,
-    ) -> windows_core::Result<()> {
-        Ok(())
-    }
-}
-
-/// Automatically side-load any unpacked MV3 extension folders (containing manifest.json)
-/// found in `extensions_root` (e.g. `extensions/ublock-lite/manifest.json`).
-pub fn load_unpacked_extensions(controller: &ICoreWebView2Controller, extensions_root: &Path) {
-    if !extensions_root.exists() {
-        return;
-    }
-
-    let mut ext_dirs = Vec::new();
-    if extensions_root.join("manifest.json").is_file() {
-        ext_dirs.push(extensions_root.to_path_buf());
-    } else if let Ok(entries) = std::fs::read_dir(extensions_root) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() && p.join("manifest.json").is_file() {
-                ext_dirs.push(p);
-            }
-        }
-    }
-
-    if ext_dirs.is_empty() {
-        return;
-    }
-
-    unsafe {
-        let Ok(core) = controller.CoreWebView2() else {
-            return;
-        };
-        let Ok(core13) = core.cast::<ICoreWebView2_13>() else {
-            return;
-        };
-        let Ok(profile) = core13.Profile() else {
-            return;
-        };
-        let Ok(profile7) = profile.cast::<ICoreWebView2Profile7>() else {
-            return;
-        };
-
-        for dir in ext_dirs {
-            let abs = dir.canonicalize().unwrap_or(dir);
-            // Strip \\?\ prefix from canonicalize() on Windows because WebView2 expects standard Win32 path
-            let clean = abs
-                .to_string_lossy()
-                .trim_start_matches(r"\\?\")
-                .to_string();
-            let wide: Vec<u16> = clean.encode_utf16().chain(std::iter::once(0)).collect();
-            let handler: ICoreWebView2ProfileAddBrowserExtensionCompletedHandler =
-                ExtensionAddedHandler.into();
-            let _ = profile7.AddBrowserExtension(PCWSTR(wide.as_ptr()), &handler);
+        if let Ok(core3) = controller
+            .CoreWebView2()
+            .and_then(|core| core.cast::<ICoreWebView2_3>())
+        {
+            let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+            let _ = core3.TrySuspend(&handler);
         }
     }
 }
