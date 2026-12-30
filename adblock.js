@@ -556,29 +556,6 @@
             overflow-x: hidden !important;
             background: #0f0f0f !important;
           }
-          /* Reserve clean 38px top strip for Mini-Surf floating HUD pill so it never overlaps YouTube header/search */
-          body::before {
-            content: "" !important;
-            position: fixed !important;
-            top: 0 !important;
-            left: 0 !important;
-            right: 0 !important;
-            height: 38px !important;
-            background: #0f0f0f !important;
-            z-index: 2021 !important;
-            pointer-events: none !important;
-          }
-          #masthead-container.ytd-app,
-          ytd-masthead#masthead {
-            top: 38px !important;
-          }
-          ytd-page-manager#page-manager {
-            margin-top: calc(var(--ytd-masthead-height, 56px) + 38px) !important;
-          }
-          ytd-mini-guide-renderer.ytd-app,
-          #guide-content.ytd-app {
-            top: calc(var(--ytd-masthead-height, 56px) + 38px) !important;
-          }
           @media (max-width: 680px) {
             ytd-mini-guide-renderer {
               display: none !important;

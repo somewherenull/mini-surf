@@ -296,36 +296,66 @@
       overflow: visible;
     }
 
-    /* Sleek Top-Center Floating Control Pill (zero backdrop-filter -> 0 video stutter!) */
+    /* Auto-hide Top-Center Edge Pill: collapses to a tiny 3px handle so it NEVER overlaps web headers! */
     .pill-zone {
       position: absolute;
       top: 0;
       left: 50%;
       transform: translateX(-50%);
-      padding: 3px 12px 6px 12px;
-      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: none;
       z-index: 2147483646;
     }
     .pill-zone.hidden {
       opacity: 0;
       pointer-events: none;
     }
+    .pill-handle {
+      width: 84px;
+      height: 10px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding-top: 3px;
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .pill-handle::after {
+      content: "";
+      width: 34px;
+      height: 3px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.34);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+      transition: background 140ms ease, width 140ms ease, opacity 140ms ease;
+    }
+    .pill-zone.expanded .pill-handle::after {
+      opacity: 0;
+    }
 
     .pill {
+      position: absolute;
+      top: 4px;
       display: inline-flex;
       align-items: center;
       gap: 2px;
       padding: 3px 4px;
       border-radius: 999px;
-      background: rgba(18, 20, 28, 0.94);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
-      opacity: 0.44;
-      transition: opacity 150ms ease, border-color 150ms ease;
+      background: rgba(18, 20, 28, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+      opacity: 0;
+      transform: translateY(-130%);
+      pointer-events: none;
+      transition: transform 150ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 130ms ease;
     }
-    .pill-zone:hover .pill,
+    .pill-zone.expanded .pill,
     .pill.active {
       opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
       border-color: rgba(255, 255, 255, 0.24);
     }
 
@@ -958,11 +988,36 @@
       if (state.curtain_active) send({ cmd: "set_curtain", active: false });
     });
 
-    // 2. Top-Center Floating Pill (Drag + Exit to Welcome + Quick Settings + Mute + Curtain)
+    // 2. Auto-hide Top-Center Edge Pill (reveals on hover over tiny top handle)
     const pillZone = el("div", "pill-zone");
+    const pillHandle = el("div", "pill-handle", {
+      title: "Rê chuột vào đây để mở thanh điều khiển Mini-Surf (Alt+C)",
+    });
     const pill = el("div", "pill");
 
-    const pillDrag = el("div", "pill-drag", { title: "Kéo để di chuyển cửa sổ" });
+    let pillHideTimer = null;
+    function expandPill() {
+      if (pillHideTimer) {
+        clearTimeout(pillHideTimer);
+        pillHideTimer = null;
+      }
+      pillZone.classList.add("expanded");
+    }
+    function scheduleHidePill() {
+      if (state.sheet_open) return;
+      if (pillHideTimer) clearTimeout(pillHideTimer);
+      pillHideTimer = setTimeout(() => {
+        if (!state.sheet_open) {
+          pillZone.classList.remove("expanded");
+        }
+      }, 240);
+    }
+    pillHandle.addEventListener("mouseenter", expandPill);
+    pill.addEventListener("mouseenter", expandPill);
+    pillHandle.addEventListener("mouseleave", scheduleHidePill);
+    pill.addEventListener("mouseleave", scheduleHidePill);
+
+    const pillDrag = el("div", "pill-drag", { title: "Kéo để di chuyển cửa sổ (hoặc Alt + kéo)" });
     pillDrag.appendChild(ICONS.grip());
     pillDrag.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
@@ -970,12 +1025,12 @@
       send({ cmd: "drag" });
     });
 
-    const pillHome = el("button", "pill-btn home-btn", {
+    const pillHome = el("button", "pill-btn icon-only home-btn", {
       type: "button",
       title: "Thoát đang xem & về trang chủ (Alt+H)",
       "aria-label": "Về trang chủ",
     });
-    pillHome.append(ICONS.home(), el("span", null, { text: "Trang chủ" }));
+    pillHome.append(ICONS.home());
     pillHome.addEventListener("click", () => {
       state.sheet_open = false;
       send({ cmd: "go_home", settings: false });
@@ -1037,7 +1092,7 @@
       pillFullscreen,
       pillCurtain
     );
-    pillZone.appendChild(pill);
+    pillZone.append(pillHandle, pill);
 
     // 3. Fast Zero-Blur Quick Control Sheet
     const sheet = el("div", "sheet");
@@ -1312,6 +1367,11 @@
       applyZoomCompensation();
 
       sheet.classList.toggle("open", state.sheet_open);
+      if (state.sheet_open) {
+        pillZone.classList.add("expanded");
+      } else {
+        pillZone.classList.remove("expanded");
+      }
       pill.classList.toggle("active", state.sheet_open);
       pillZone.classList.toggle("hidden", !loaderHidden || state.curtain_active);
       curtain.classList.toggle("active", state.curtain_active);
