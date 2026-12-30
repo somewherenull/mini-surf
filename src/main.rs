@@ -8,7 +8,7 @@ mod win32;
 
 use config::{
     data_dir, extensions_dir, is_internal_url, license_path, load_config, save_config, AppConfig,
-    ACTIVATE_URL, SETTINGS_URL, WELCOME_URL,
+    SETTINGS_URL, WELCOME_URL,
 };
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -54,7 +54,6 @@ enum WebCommand {
     Ready,
     LicenseReady,
     ActivateLicense { key: String },
-    DeactivateLicense,
     Drag,
     Navigate { url: String },
     GoHome { settings: Option<bool> },
@@ -218,9 +217,7 @@ fn main() {
     #[cfg(windows)]
     win32::apply_win11_style(hwnd_raw);
 
-    let initial_url = if !license.is_valid() {
-        ACTIVATE_URL.to_string()
-    } else if cfg.open_welcome_on_start {
+    let initial_url = if !license.is_valid() || cfg.open_welcome_on_start {
         WELCOME_URL.to_string()
     } else {
         cfg.last_url.clone()
@@ -243,22 +240,15 @@ fn main() {
 
     let ipc_proxy = proxy.clone();
     let new_win_proxy = proxy.clone();
-    let license_proto = Arc::clone(&license);
     let license_newwin = Arc::clone(&license);
     let webview = {
         let builder = WebViewBuilder::new_with_web_context(&mut web_ctx)
-            .with_custom_protocol("minisurf".to_string(), move |_webview_id, request| {
-                let path = request.uri().path();
-                let html = if !license_proto.is_valid() || path.starts_with("/activate") {
-                    adblock::ACTIVATE_HTML
-                } else {
-                    adblock::WELCOME_HTML
-                };
+            .with_custom_protocol("minisurf".to_string(), move |_webview_id, _request| {
                 Response::builder()
                     .status(200)
                     .header("Content-Type", "text/html; charset=utf-8")
                     .header("Cache-Control", "no-store")
-                    .body(Cow::Borrowed(html.as_bytes()))
+                    .body(Cow::Borrowed(adblock::WELCOME_HTML.as_bytes()))
                     .unwrap()
             })
             .with_url(&initial_url)
@@ -367,7 +357,6 @@ fn main() {
     let item_adblock = MenuItem::new("Bật / Tắt chặn quảng cáo", true, None);
     let item_taskbar = MenuItem::new("Ẩn / Hiện icon Taskbar", true, None);
     let item_center = MenuItem::new("Đưa cửa sổ về giữa màn hình", true, None);
-    let item_deactivate = MenuItem::new("Gỡ bản quyền khỏi máy này", true, None);
     let item_quit = MenuItem::new("Thoát", true, None);
 
     let _ = tray_menu.append_items(&[
@@ -384,7 +373,6 @@ fn main() {
         &item_taskbar,
         &PredefinedMenuItem::separator(),
         &item_center,
-        &item_deactivate,
         &PredefinedMenuItem::separator(),
         &item_quit,
     ]);
@@ -571,12 +559,16 @@ fn main() {
                             win32::load_unpacked_extensions(&webview.controller(), &extensions_dir());
                             extensions_loaded = true;
                         }
-                        if cfg.open_welcome_on_start {
-                            current_url = WELCOME_URL.to_string();
-                            desired_zoom.store(1.0f64.to_bits(), Ordering::Relaxed);
-                            let _ = webview.load_url(WELCOME_URL);
-                            let _ = webview.zoom(1.0);
-                        } else {
+                        sync_license_view(&webview, &status, None);
+                        sync_webview(
+                            &webview,
+                            &cfg,
+                            &current_url,
+                            ad_count.load(Ordering::Relaxed),
+                            c_on,
+                            d_on,
+                        );
+                        if !cfg.open_welcome_on_start {
                             let target = cfg.last_url.clone();
                             navigate_external(
                                 &target,
@@ -596,10 +588,12 @@ fn main() {
                     let _ = webview.evaluate_script(
                         "window.__MINI_SURF_PAUSE_ALL && window.__MINI_SURF_PAUSE_ALL();",
                     );
-                    current_url = ACTIVATE_URL.to_string();
+                    current_url = WELCOME_URL.to_string();
                     desired_zoom.store(1.0f64.to_bits(), Ordering::Relaxed);
-                    let _ = webview.load_url(ACTIVATE_URL);
+                    let _ = webview.load_url(WELCOME_URL);
                     let _ = webview.zoom(1.0);
+                    let status = license.status();
+                    sync_license_view(&webview, &status, None);
                 }
 
                 UserEvent::Ipc(raw) => {
@@ -630,14 +624,6 @@ fn main() {
                                         });
                                     }
                                 });
-                                return;
-                            }
-                            WebCommand::DeactivateLicense => {
-                                let _ = license.deactivate();
-                                current_url = ACTIVATE_URL.to_string();
-                                desired_zoom.store(1.0f64.to_bits(), Ordering::Relaxed);
-                                let _ = webview.load_url(ACTIVATE_URL);
-                                let _ = webview.zoom(1.0);
                                 return;
                             }
                             WebCommand::Drag => {
@@ -674,7 +660,6 @@ fn main() {
                         match cmd {
                             WebCommand::LicenseReady
                             | WebCommand::ActivateLicense { .. }
-                            | WebCommand::DeactivateLicense
                             | WebCommand::Drag
                             | WebCommand::Hide
                             | WebCommand::Quit => {}
@@ -1289,28 +1274,6 @@ fn main() {
                         save_config(&cfg);
                         tray_icon.take();
                         *control_flow = ControlFlow::Exit;
-                        return;
-                    }
-                    if menu_ev.id == item_deactivate.id() {
-                        let _ = license.deactivate();
-                        let _ = webview.evaluate_script(
-                            "window.__MINI_SURF_PAUSE_ALL && window.__MINI_SURF_PAUSE_ALL();",
-                        );
-                        current_url = ACTIVATE_URL.to_string();
-                        desired_zoom.store(1.0f64.to_bits(), Ordering::Relaxed);
-                        let _ = webview.load_url(ACTIVATE_URL);
-                        let _ = webview.zoom(1.0);
-                        if !is_visible {
-                            toggle_visibility(
-                                &mut is_visible,
-                                &visible_flag,
-                                &window,
-                                &webview,
-                                &cfg,
-                                c_on,
-                                d_inv,
-                            );
-                        }
                         return;
                     }
                     if !license.is_valid() {

@@ -5,7 +5,6 @@ use std::path::PathBuf;
 pub const DEFAULT_ADBLOCK_JS: &str = include_str!("../adblock.js");
 pub const HUD_JS: &str = include_str!("ui/hud.js");
 pub const WELCOME_HTML: &str = include_str!("ui/welcome.html");
-pub const ACTIVATE_HTML: &str = include_str!("ui/activate.html");
 
 /// Domains blocked at WebView2 network layer (third-party ad networks & trackers).
 /// Carefully curated to avoid breaking Facebook, YouTube, or TikTok core playback.
