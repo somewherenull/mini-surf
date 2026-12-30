@@ -302,7 +302,7 @@
       top: 0;
       left: 50%;
       transform: translateX(-50%);
-      padding: 6px 14px 10px 14px;
+      padding: 3px 12px 6px 12px;
       pointer-events: auto;
       z-index: 2147483646;
     }

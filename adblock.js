@@ -554,6 +554,30 @@
         css += `
           html, body {
             overflow-x: hidden !important;
+            background: #0f0f0f !important;
+          }
+          /* Reserve clean 38px top strip for Mini-Surf floating HUD pill so it never overlaps YouTube header/search */
+          body::before {
+            content: "" !important;
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            height: 38px !important;
+            background: #0f0f0f !important;
+            z-index: 2021 !important;
+            pointer-events: none !important;
+          }
+          #masthead-container.ytd-app,
+          ytd-masthead#masthead {
+            top: 38px !important;
+          }
+          ytd-page-manager#page-manager {
+            margin-top: calc(var(--ytd-masthead-height, 56px) + 38px) !important;
+          }
+          ytd-mini-guide-renderer.ytd-app,
+          #guide-content.ytd-app {
+            top: calc(var(--ytd-masthead-height, 56px) + 38px) !important;
           }
           @media (max-width: 680px) {
             ytd-mini-guide-renderer {
@@ -576,101 +600,106 @@
           max-width: 100vw !important;
           background: #000 !important;
         }
-        /* Clean centered layout up to 1200px (covers all mini/wide window sizes) */
-        @media (max-width: 1200px) {
-          [data-e2e="nav-side-bar"],
-          [data-e2e="sidebar"],
-          header[id*="header" i],
-          [id="app-header"],
-          div[class*="DivSideNav" i],
-          div[class*="SideNavContainer" i],
-          div[class*="DivTopNav" i],
-          div[class*="DivFixedBottom" i],
-          div[class*="DivDownloadApp" i],
-          section[class*="SectionActionBarContainer" i],
-          div[class*="DivActionItemContainer" i] {
-            display: none !important;
-            width: 0 !important;
-            min-width: 0 !important;
-          }
-          [data-e2e="feed-navigation-prev"],
-          [data-e2e="feed-navigation-next"] {
-            position: fixed !important;
-            left: -9999px !important;
-            opacity: 0 !important;
-            pointer-events: none !important;
-          }
-          main,
-          #main-content-homepage_hot,
-          [id^="main-content"],
-          div[class*="DivBodyContainer" i],
-          div[class*="DivMainContainer" i],
-          div[class*="DivColumnListContainer" i],
-          div[class*="DivFeedContainer" i] {
-            margin-left: 0 !important;
-            margin-right: 0 !important;
-            padding-left: 0 !important;
-            padding-right: 0 !important;
-            width: 100% !important;
-            max-width: 100vw !important;
-            min-width: 0 !important;
-            left: 0 !important;
-          }
-          article,
-          [data-e2e="recommend-list-item-container"] {
-            max-width: 100vw !important;
-            min-width: 0 !important;
-            margin-left: auto !important;
-            margin-right: auto !important;
-            box-sizing: border-box !important;
-          }
-          ${
-            !isTikTokGrid
-              ? `
-          [data-ms-tiktok-stage="1"] {
-            min-width: 0 !important;
-            min-height: 0 !important;
-            width: 100vw !important;
-            max-width: 100vw !important;
-            height: 100vh !important;
-            max-height: 100vh !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            border-radius: 0 !important;
-          }
-          [data-ms-tiktok-stage="1"] video {
-            width: 100vw !important;
-            height: 100vh !important;
-            max-width: 100vw !important;
-            max-height: 100vh !important;
-            object-fit: contain !important;
-            background: #000 !important;
-          }
-          `
-              : `
-          video {
-            max-width: 100% !important;
-            max-height: 100vh !important;
-            object-fit: contain !important;
-          }
-          `
-          }
-          /* Auto-hide TikTok bottom author/caption & playback controls until hovered */
-          [data-ms-tiktok-overlay="1"],
-          [data-ms-tiktok-controls="1"],
-          div[class*="DivVideoInfoContainer" i],
-          div[class*="DivAuthorContainer" i],
-          [data-e2e="video-desc"] {
-            opacity: 0 !important;
-            transition: opacity 180ms ease !important;
-          }
-          [data-ms-tiktok-overlay="1"]:hover,
-          [data-ms-tiktok-controls="1"]:hover,
-          div[class*="DivVideoInfoContainer" i]:hover,
-          div[class*="DivAuthorContainer" i]:hover,
-          [data-e2e="video-desc"]:hover {
-            opacity: 1 !important;
-          }
+        /* Hide TikTok left navigation rail & chrome at ALL window sizes (mini & fullscreen) */
+        [data-ms-tiktok-sidenav="1"],
+        [data-e2e="nav-side-bar"],
+        [data-e2e="sidebar"],
+        header[id*="header" i],
+        [id="app-header"],
+        div[class*="DivSideNav" i],
+        div[class*="SideNavContainer" i],
+        div[class*="SideNavWrapper" i],
+        div[class*="FixedLeft" i],
+        div[class*="DivTopNav" i],
+        div[class*="DivFixedBottom" i],
+        div[class*="DivDownloadApp" i] {
+          display: none !important;
+          width: 0 !important;
+          min-width: 0 !important;
+          max-width: 0 !important;
+          flex: 0 0 0 !important;
+          padding: 0 !important;
+          margin: 0 !important;
+          overflow: hidden !important;
+        }
+        [data-e2e="feed-navigation-prev"],
+        [data-e2e="feed-navigation-next"] {
+          position: fixed !important;
+          left: -9999px !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
+        }
+        [data-ms-tiktok-main="1"],
+        main,
+        #main-content-homepage_hot,
+        [id^="main-content"],
+        div[class*="DivBodyContainer" i],
+        div[class*="DivMainContainer" i],
+        div[class*="DivColumnListContainer" i],
+        div[class*="DivFeedContainer" i] {
+          margin-left: 0 !important;
+          margin-right: 0 !important;
+          padding-left: 0 !important;
+          padding-right: 0 !important;
+          width: 100% !important;
+          max-width: 100vw !important;
+          min-width: 0 !important;
+          left: 0 !important;
+        }
+        article,
+        [data-e2e="recommend-list-item-container"] {
+          max-width: 100vw !important;
+          min-width: 0 !important;
+          margin-left: auto !important;
+          margin-right: auto !important;
+          box-sizing: border-box !important;
+        }
+        ${
+          !isTikTokGrid
+            ? `
+        [data-ms-tiktok-stage="1"] {
+          min-width: 0 !important;
+          min-height: 0 !important;
+          width: 100vw !important;
+          max-width: 100vw !important;
+          height: 100vh !important;
+          max-height: 100vh !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          border-radius: 0 !important;
+        }
+        [data-ms-tiktok-stage="1"] video {
+          width: 100vw !important;
+          height: 100vh !important;
+          max-width: 100vw !important;
+          max-height: 100vh !important;
+          object-fit: contain !important;
+          background: #000 !important;
+        }
+        `
+            : `
+        video {
+          max-width: 100% !important;
+          max-height: 100vh !important;
+          object-fit: contain !important;
+        }
+        `
+        }
+        /* Auto-hide TikTok bottom author/caption & playback controls until hovered */
+        [data-ms-tiktok-overlay="1"],
+        [data-ms-tiktok-controls="1"],
+        div[class*="DivVideoInfoContainer" i],
+        div[class*="DivAuthorContainer" i],
+        [data-e2e="video-desc"] {
+          opacity: 0 !important;
+          transition: opacity 180ms ease !important;
+        }
+        [data-ms-tiktok-overlay="1"]:hover,
+        [data-ms-tiktok-controls="1"]:hover,
+        div[class*="DivVideoInfoContainer" i]:hover,
+        div[class*="DivAuthorContainer" i]:hover,
+        [data-e2e="video-desc"]:hover {
+          opacity: 1 !important;
         }
       `;
     } else if (host.includes("threads.com") || host.includes("threads.net")) {
@@ -1357,6 +1386,38 @@
 
   function optimizeTikTokLayout() {
     if (!state.compact || !location.hostname.includes("tiktok.com")) return;
+
+    // 0. Tag TikTok's left navigation rail regardless of hashed CSS class names
+    const navAnchors = document.querySelectorAll(
+      '[data-e2e="nav-foryou"], [data-e2e="nav-explore"], [data-e2e="nav-following"], [data-e2e="tiktok-logo"], a[href="/foryou"], a[href="/explore"], a[href="/following"], a[href="/live"], nav, [role="navigation"], aside'
+    );
+    navAnchors.forEach((anchor) => {
+      if (anchor.closest('[data-ms-tiktok-sidenav="1"]')) return;
+      const ar = anchor.getBoundingClientRect();
+      if (ar.width === 0 || ar.height === 0 || ar.left > 160) return;
+      let el = anchor;
+      let best = null;
+      for (let d = 0; d < 8 && el && el !== document.body && el !== document.documentElement; d++) {
+        if (el.querySelector("video")) break;
+        const r = el.getBoundingClientRect();
+        if (r.left <= 16 && r.width > 24 && r.width <= 260 && r.height >= window.innerHeight * 0.45) {
+          best = el;
+        }
+        el = el.parentElement;
+      }
+      if (best) {
+        best.setAttribute("data-ms-tiktok-sidenav", "1");
+        const parent = best.parentElement;
+        if (parent) {
+          Array.from(parent.children).forEach((sib) => {
+            if (sib !== best && sib.querySelector && sib.querySelector("video")) {
+              sib.setAttribute("data-ms-tiktok-main", "1");
+            }
+          });
+        }
+      }
+    });
+
     if (location.pathname.startsWith("/explore")) return;
 
     // 1. Tag single-video stage chain on /foryou so wide-short & narrow resizes stay 100% full-height & unclipped
