@@ -815,6 +815,10 @@
         <button class="icon-btn" id="btnTopCurtain" type="button" title="Màn che Terminal (Alt+W)" aria-label="Bật màn che Terminal">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
         </button>
+        <button class="icon-btn" id="btnTopFullscreen" type="button" title="Toàn màn hình / Thu gọn (Alt+F)" aria-label="Mở rộng toàn màn hình">
+          <svg id="icoTopExpand" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          <svg id="icoTopShrink" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
         <button class="icon-btn" id="btnTopHide" type="button" title="Ẩn vào khay hệ thống (Alt+Q)" aria-label="Ẩn cửa sổ">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
         </button>
@@ -1050,6 +1054,7 @@
                 <div class="sc-item"><span>Về trang chủ</span><span class="sc-key">Alt + H</span></div>
                 <div class="sc-item"><span>Bảng điều khiển</span><span class="sc-key">Alt + C</span></div>
                 <div class="sc-item"><span>Ẩn / Hiện nhanh</span><span class="sc-key">Alt + Q</span></div>
+                <div class="sc-item"><span>Toàn màn hình</span><span class="sc-key">Alt + F</span></div>
                 <div class="sc-item"><span>Màn che Terminal</span><span class="sc-key">Alt + W</span></div>
                 <div class="sc-item"><span>Tự cuộn</span><span class="sc-key">Alt + S</span></div>
                 <div class="sc-item"><span>Tắt / Bật tiếng</span><span class="sc-key">Alt + M</span></div>
@@ -1156,10 +1161,15 @@
         }
       }, true);
 
-      // Drag window from topbar
+      // Drag window from topbar (double-click toggles fullscreen)
       const topbar = document.getElementById("topbar");
       topbar.addEventListener("mousedown", (e) => {
         if (e.button !== 0 || e.target.closest("button")) return;
+        if (e.detail === 2) {
+          e.preventDefault();
+          send({ cmd: "toggle_fullscreen" });
+          return;
+        }
         e.preventDefault();
         send({ cmd: "drag" });
       });
@@ -1274,6 +1284,7 @@
 
       // Header window buttons
       document.getElementById("btnTopCurtain").addEventListener("click", () => send({ cmd: "toggle_curtain" }));
+      document.getElementById("btnTopFullscreen").addEventListener("click", () => send({ cmd: "toggle_fullscreen" }));
       document.getElementById("btnTopHide").addEventListener("click", () => send({ cmd: "hide" }));
       document.getElementById("btnTopQuit").addEventListener("click", () => send({ cmd: "quit" }));
 
@@ -1451,8 +1462,14 @@
           valZoom.textContent = zPct + "%";
         }
 
-        // Curtain
+        // Curtain & Fullscreen icon
         curtain.classList.toggle("active", !!state.curtain_active);
+        const icoExp = document.getElementById("icoTopExpand");
+        const icoShr = document.getElementById("icoTopShrink");
+        if (icoExp && icoShr) {
+          icoExp.style.display = state.fullscreen ? "none" : "block";
+          icoShr.style.display = state.fullscreen ? "block" : "none";
+        }
       }
 
       window.__MINI_SURF_WELCOME_SYNC = function (next) {

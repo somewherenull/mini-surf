@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
-use tao::window::WindowBuilder;
+use tao::window::{Fullscreen, WindowBuilder};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use wry::http::Response;
@@ -72,6 +72,7 @@ enum WebCommand {
     ToggleTaskbar,
     ToggleOpenWelcome,
     ToggleCurtain,
+    ToggleFullscreen,
     SetCurtain { active: bool },
     SetScrollSpeed { value: u8 },
     Opacity { value: u8 },
@@ -90,6 +91,7 @@ fn sync_webview(
     ad_count: u64,
     curtain_active: bool,
     dimmed: bool,
+    fullscreen: bool,
 ) {
     let payload = serde_json::json!({
         "url": current_url,
@@ -114,6 +116,7 @@ fn sync_webview(
         "default_zoom": cfg.zoom,
         "curtain_active": curtain_active,
         "dimmed": dimmed,
+        "fullscreen": fullscreen,
     });
     let js = format!(
         "window.__MINI_SURF_SET && window.__MINI_SURF_SET({payload});\n\
@@ -309,6 +312,7 @@ fn main() {
     let hk_curtain = HotKey::new(Some(Modifiers::ALT), Code::KeyW);
     let hk_mute = HotKey::new(Some(Modifiers::ALT), Code::KeyM);
     let hk_low_color = HotKey::new(Some(Modifiers::ALT), Code::KeyG);
+    let hk_fullscreen = HotKey::new(Some(Modifiers::ALT), Code::KeyF);
     let hk_dim_down = HotKey::new(Some(Modifiers::ALT), Code::BracketLeft);
     let hk_dim_up = HotKey::new(Some(Modifiers::ALT), Code::BracketRight);
     let hk_vol_down = HotKey::new(Some(Modifiers::ALT), Code::Minus);
@@ -329,6 +333,7 @@ fn main() {
             hk_curtain,
             hk_mute,
             hk_low_color,
+            hk_fullscreen,
             hk_dim_down,
             hk_dim_up,
             hk_vol_down,
@@ -349,6 +354,7 @@ fn main() {
     let item_home = MenuItem::new("Trang chủ / Thoát xem (Alt+H)", true, None);
     let item_settings = MenuItem::new("Cài đặt", true, None);
     let item_toggle = MenuItem::new("Hiện / Ẩn (Alt+Q)", true, None);
+    let item_fullscreen = MenuItem::new("Toàn màn hình / Thu gọn (Alt+F)", true, None);
     let item_curtain = MenuItem::new("Màn che Terminal (Alt+W)", true, None);
     let item_auto = MenuItem::new("Bật / Tắt tự cuộn (Alt+S)", true, None);
     let item_mute = MenuItem::new("Tắt / Bật tiếng (Alt+M)", true, None);
@@ -364,6 +370,7 @@ fn main() {
         &item_settings,
         &PredefinedMenuItem::separator(),
         &item_toggle,
+        &item_fullscreen,
         &item_curtain,
         &item_auto,
         &item_mute,
@@ -412,6 +419,7 @@ fn main() {
 
     let mut tray_icon = None;
     let mut is_visible = true;
+    let mut is_fullscreen = false;
     let mut cursor_inside = true;
     let mut manual_curtain = false;
     let mut current_url = initial_url;
@@ -496,6 +504,22 @@ fn main() {
         }
     };
 
+    let toggle_fullscreen = |fullscreen: &mut bool,
+                             window: &tao::window::Window,
+                             cfg: &AppConfig| {
+        if *fullscreen {
+            window.set_fullscreen(None);
+            *fullscreen = false;
+            window.set_inner_size(LogicalSize::new(cfg.width, cfg.height));
+            if let (Some(x), Some(y)) = (cfg.x, cfg.y) {
+                window.set_outer_position(PhysicalPosition::new(x, y));
+            }
+        } else {
+            *fullscreen = true;
+            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+    };
+
     event_loop.run(move |event, _, control_flow| {
         let _ = &hotkey_manager;
 
@@ -517,7 +541,7 @@ fn main() {
                 event: WindowEvent::Resized(phys_size),
                 ..
             } => {
-                if phys_size.width > 0 && phys_size.height > 0 {
+                if !is_fullscreen && phys_size.width > 0 && phys_size.height > 0 {
                     let logical: LogicalSize<f64> = phys_size.to_logical(window.scale_factor());
                     cfg.width = logical.width;
                     cfg.height = logical.height;
@@ -529,7 +553,7 @@ fn main() {
                 event: WindowEvent::Moved(pos),
                 ..
             } => {
-                if pos.x > -30000 && pos.y > -30000 {
+                if !is_fullscreen && pos.x > -30000 && pos.y > -30000 {
                     cfg.x = Some(pos.x);
                     cfg.y = Some(pos.y);
                     config_dirty_since.get_or_insert_with(Instant::now);
@@ -567,6 +591,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                         if !cfg.open_welcome_on_start {
                             let target = cfg.last_url.clone();
@@ -627,7 +652,9 @@ fn main() {
                                 return;
                             }
                             WebCommand::Drag => {
-                                let _ = window.drag_window();
+                                if !is_fullscreen {
+                                    let _ = window.drag_window();
+                                }
                                 return;
                             }
                             WebCommand::Quit => {
@@ -671,6 +698,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::Navigate { url } => {
@@ -717,6 +745,7 @@ fn main() {
                                         ad_count.load(Ordering::Relaxed),
                                         c_on,
                                         d_on,
+                                        is_fullscreen,
                                     );
                                 }
                             }
@@ -724,7 +753,7 @@ fn main() {
                                 let total = ad_count.fetch_add(delta, Ordering::Relaxed) + delta;
                                 if last_ad_sync.elapsed() >= Duration::from_millis(1500) {
                                     last_ad_sync = Instant::now();
-                                    sync_webview(&webview, &cfg, &current_url, total, c_on, d_on);
+                                    sync_webview(&webview, &cfg, &current_url, total, c_on, d_on, is_fullscreen);
                                 }
                             }
                             WebCommand::ToggleAdblock => {
@@ -739,6 +768,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::ToggleMute => {
@@ -753,6 +783,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::SetMute { muted } => {
@@ -767,6 +798,7 @@ fn main() {
                                         ad_count.load(Ordering::Relaxed),
                                         c_on,
                                         d_on,
+                                        is_fullscreen,
                                     );
                                 }
                             }
@@ -788,6 +820,7 @@ fn main() {
                                         ad_count.load(Ordering::Relaxed),
                                         c_on,
                                         d_on,
+                                        is_fullscreen,
                                     );
                                 }
                             }
@@ -803,6 +836,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::ToggleAutoDim => {
@@ -822,6 +856,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     new_d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::ToggleLowColor => {
@@ -835,6 +870,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::ToggleCompact => {
@@ -848,6 +884,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::ToggleAutoScroll => {
@@ -861,6 +898,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::ToggleStealthPeek => {
@@ -879,6 +917,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     new_c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::ToggleTaskbar => {
@@ -894,6 +933,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::ToggleOpenWelcome => {
@@ -907,6 +947,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::ToggleCurtain => {
@@ -921,6 +962,19 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     new_c_on,
                                     d_on,
+                                    is_fullscreen,
+                                );
+                            }
+                            WebCommand::ToggleFullscreen => {
+                                toggle_fullscreen(&mut is_fullscreen, &window, &cfg);
+                                sync_webview(
+                                    &webview,
+                                    &cfg,
+                                    &current_url,
+                                    ad_count.load(Ordering::Relaxed),
+                                    c_on,
+                                    d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::SetCurtain { active } => {
@@ -935,6 +989,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     new_c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::SetScrollSpeed { value } => {
@@ -948,6 +1003,7 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::Opacity { value } => {
@@ -990,9 +1046,13 @@ fn main() {
                                     ad_count.load(Ordering::Relaxed),
                                     c_on,
                                     d_on,
+                                    is_fullscreen,
                                 );
                             }
                             WebCommand::CenterWindow => {
+                                if is_fullscreen {
+                                    toggle_fullscreen(&mut is_fullscreen, &window, &cfg);
+                                }
                                 window.set_outer_position(LogicalPosition::new(100.0, 80.0));
                                 cfg.x = None;
                                 cfg.y = None;
@@ -1021,7 +1081,7 @@ fn main() {
                     let total = ad_count.fetch_add(delta, Ordering::Relaxed) + delta;
                     if last_ad_sync.elapsed() >= Duration::from_millis(1500) {
                         last_ad_sync = Instant::now();
-                        sync_webview(&webview, &cfg, &current_url, total, c_on, d_on);
+                        sync_webview(&webview, &cfg, &current_url, total, c_on, d_on, is_fullscreen);
                     }
                 }
 
@@ -1039,6 +1099,7 @@ fn main() {
                         ad_count.load(Ordering::Relaxed),
                         new_c_on,
                         new_d_on,
+                        is_fullscreen,
                     );
                 }
 
@@ -1158,6 +1219,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if hk_ev.id == hk_curtain.id() {
                         manual_curtain = !manual_curtain;
@@ -1170,6 +1232,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             new_c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if hk_ev.id == hk_mute.id() {
                         cfg.muted = !cfg.muted;
@@ -1183,6 +1246,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if hk_ev.id == hk_low_color.id() {
                         cfg.low_color = !cfg.low_color;
@@ -1195,6 +1259,29 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
+                        );
+                    } else if hk_ev.id == hk_fullscreen.id() {
+                        if !is_visible {
+                            toggle_visibility(
+                                &mut is_visible,
+                                &visible_flag,
+                                &window,
+                                &webview,
+                                &cfg,
+                                c_on,
+                                d_inv,
+                            );
+                        }
+                        toggle_fullscreen(&mut is_fullscreen, &window, &cfg);
+                        sync_webview(
+                            &webview,
+                            &cfg,
+                            &current_url,
+                            ad_count.load(Ordering::Relaxed),
+                            c_on,
+                            d_on,
+                            is_fullscreen,
                         );
                     } else if hk_ev.id == hk_dim_down.id() {
                         cfg.opacity = cfg.opacity.saturating_sub(10).max(25);
@@ -1207,6 +1294,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if hk_ev.id == hk_dim_up.id() {
                         cfg.opacity = (cfg.opacity + 10).min(100);
@@ -1219,6 +1307,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if hk_ev.id == hk_vol_down.id() {
                         cfg.volume = cfg.volume.saturating_sub(10);
@@ -1231,6 +1320,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if hk_ev.id == hk_vol_up.id() {
                         cfg.volume = (cfg.volume + 10).min(100);
@@ -1246,6 +1336,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     }
                 }
@@ -1328,6 +1419,28 @@ fn main() {
                             c_on,
                             d_inv,
                         );
+                    } else if menu_ev.id == item_fullscreen.id() {
+                        if !is_visible {
+                            toggle_visibility(
+                                &mut is_visible,
+                                &visible_flag,
+                                &window,
+                                &webview,
+                                &cfg,
+                                c_on,
+                                d_inv,
+                            );
+                        }
+                        toggle_fullscreen(&mut is_fullscreen, &window, &cfg);
+                        sync_webview(
+                            &webview,
+                            &cfg,
+                            &current_url,
+                            ad_count.load(Ordering::Relaxed),
+                            c_on,
+                            d_on,
+                            is_fullscreen,
+                        );
                     } else if menu_ev.id == item_curtain.id() {
                         manual_curtain = !manual_curtain;
                         let new_c_on = effective_curtain(&cfg, manual_curtain, cursor_inside);
@@ -1339,6 +1452,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             new_c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if menu_ev.id == item_auto.id() {
                         cfg.auto_scroll = !cfg.auto_scroll;
@@ -1351,6 +1465,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if menu_ev.id == item_mute.id() {
                         cfg.muted = !cfg.muted;
@@ -1364,6 +1479,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if menu_ev.id == item_low_color.id() {
                         cfg.low_color = !cfg.low_color;
@@ -1376,6 +1492,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if menu_ev.id == item_pin.id() {
                         cfg.always_on_top = !cfg.always_on_top;
@@ -1389,6 +1506,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if menu_ev.id == item_adblock.id() {
                         cfg.adblock_enabled = !cfg.adblock_enabled;
@@ -1402,6 +1520,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if menu_ev.id == item_taskbar.id() {
                         cfg.skip_taskbar = !cfg.skip_taskbar;
@@ -1416,6 +1535,7 @@ fn main() {
                             ad_count.load(Ordering::Relaxed),
                             c_on,
                             d_on,
+                            is_fullscreen,
                         );
                     } else if menu_ev.id == item_center.id() {
                         window.set_outer_position(LogicalPosition::new(100.0, 80.0));

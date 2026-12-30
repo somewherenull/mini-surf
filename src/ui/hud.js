@@ -27,6 +27,7 @@
     zoom: init.zoom || 0.85,
     curtain_active: false,
     dimmed: false,
+    fullscreen: false,
     sheet_open: false,
   };
 
@@ -177,6 +178,26 @@
           ["path", { d: "m7 13 5 5 5-5" }],
         ],
         15
+      ),
+    expand: () =>
+      svgStroke(
+        [
+          ["polyline", { points: "15 3 21 3 21 9" }],
+          ["polyline", { points: "9 21 3 21 3 15" }],
+          ["line", { x1: "21", y1: "3", x2: "14", y2: "10" }],
+          ["line", { x1: "3", y1: "21", x2: "10", y2: "14" }],
+        ],
+        13.5
+      ),
+    shrink: () =>
+      svgStroke(
+        [
+          ["polyline", { points: "4 14 10 14 10 20" }],
+          ["polyline", { points: "20 10 14 10 14 4" }],
+          ["line", { x1: "14", y1: "10", x2: "21", y2: "3" }],
+          ["line", { x1: "3", y1: "21", x2: "10", y2: "14" }],
+        ],
+        13.5
       ),
     terminal: () =>
       svgStroke(
@@ -984,6 +1005,17 @@
     pillMute.append(pillVolOn, pillVolOff);
     pillMute.addEventListener("click", () => send({ cmd: "toggle_mute" }));
 
+    const pillFullscreen = el("button", "pill-btn icon-only", {
+      type: "button",
+      title: "Toàn màn hình / Thu gọn (Alt+F)",
+      "aria-label": "Mở rộng hoặc thu gọn toàn màn hình",
+    });
+    const pillExpandIcon = ICONS.expand();
+    const pillShrinkIcon = ICONS.shrink();
+    pillShrinkIcon.style.display = "none";
+    pillFullscreen.append(pillExpandIcon, pillShrinkIcon);
+    pillFullscreen.addEventListener("click", () => send({ cmd: "toggle_fullscreen" }));
+
     const pillCurtain = el("button", "pill-btn icon-only", {
       type: "button",
       title: "Màn che Terminal (Alt+W)",
@@ -1002,6 +1034,7 @@
       el("span", "pill-sep"),
       pillSettings,
       pillMute,
+      pillFullscreen,
       pillCurtain
     );
     pillZone.appendChild(pill);
@@ -1299,6 +1332,9 @@
       btnMute.classList.toggle("muted", state.muted);
       icoVolOn.style.display = state.muted ? "none" : "block";
       icoVolOff.style.display = state.muted ? "block" : "none";
+
+      pillExpandIcon.style.display = state.fullscreen ? "none" : "block";
+      pillShrinkIcon.style.display = state.fullscreen ? "block" : "none";
 
       if (shadow.activeElement !== volRange) {
         volRange.value = String(state.volume);
