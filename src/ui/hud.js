@@ -996,7 +996,9 @@
     const pill = el("div", "pill");
 
     let pillHideTimer = null;
+    let pillHovered = false;
     function expandPill() {
+      pillHovered = true;
       if (pillHideTimer) {
         clearTimeout(pillHideTimer);
         pillHideTimer = null;
@@ -1004,10 +1006,11 @@
       pillZone.classList.add("expanded");
     }
     function scheduleHidePill() {
+      pillHovered = false;
       if (state.sheet_open) return;
       if (pillHideTimer) clearTimeout(pillHideTimer);
       pillHideTimer = setTimeout(() => {
-        if (!state.sheet_open) {
+        if (!state.sheet_open && !pillHovered) {
           pillZone.classList.remove("expanded");
         }
       }, 240);
@@ -1367,7 +1370,7 @@
       applyZoomCompensation();
 
       sheet.classList.toggle("open", state.sheet_open);
-      if (state.sheet_open) {
+      if (state.sheet_open || pillHovered) {
         pillZone.classList.add("expanded");
       } else {
         pillZone.classList.remove("expanded");

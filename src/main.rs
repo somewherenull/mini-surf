@@ -453,6 +453,7 @@ fn main() {
         desired_zoom.store(z.to_bits(), Ordering::Relaxed);
         let _ = webview.load_url(url);
         let _ = webview.zoom(z);
+        let _ = webview.focus();
         save_config(cfg);
     };
 

@@ -251,7 +251,7 @@
             min-height: 0 !important;
           }
           body {
-            overflow-x: hidden !important;
+            overflow-x: clip !important;
           }
           @media (max-width: 820px) {
             [role="navigation"][aria-label*="Shortcuts" i],
@@ -264,7 +264,7 @@
               padding-top: 0 !important;
               padding-left: 0 !important;
               padding-right: 0 !important;
-              overflow-x: hidden !important;
+              overflow-x: clip !important;
             }
             [role="main"] > div {
               max-width: 100vw !important;
@@ -443,7 +443,7 @@
         `;
       } else {
         css += `
-          body { overflow-x: hidden !important; }
+          body { overflow-x: clip !important; }
         `;
       }
     } else if (host.includes("youtube.com")) {
@@ -463,7 +463,7 @@
       if (location.pathname.startsWith("/shorts")) {
         css += `
           html, body {
-            overflow-x: hidden !important;
+            overflow-x: clip !important;
             background: #000 !important;
             margin: 0 !important;
             padding: 0 !important;
@@ -486,7 +486,7 @@
             margin-left: 0 !important;
             padding: 0 !important;
             max-width: 100vw !important;
-            overflow-x: hidden !important;
+            overflow-x: clip !important;
           }
           /* Cinema full-viewport Shorts: immune to narrow portrait (<315px) & wide-short (<460px) clipping! */
           ytd-shorts,
@@ -553,7 +553,7 @@
       } else {
         css += `
           html, body {
-            overflow-x: hidden !important;
+            overflow-x: clip !important;
             background: #0f0f0f !important;
           }
           @media (max-width: 680px) {
@@ -564,7 +564,7 @@
             ytd-page-manager {
               margin-left: 0 !important;
               max-width: 100vw !important;
-              overflow-x: hidden !important;
+              overflow-x: clip !important;
             }
           }
         `;
@@ -573,7 +573,7 @@
       const isTikTokGrid = location.pathname.startsWith("/explore");
       css += `
         html, body {
-          overflow-x: hidden !important;
+          overflow-x: clip !important;
           max-width: 100vw !important;
           background: #000 !important;
         }
@@ -682,7 +682,7 @@
     } else if (host.includes("threads.com") || host.includes("threads.net")) {
       css += `
         :root, html, body {
-          overflow-x: hidden !important;
+          overflow-x: clip !important;
           --barcelona-desktop-header-height: 40px !important;
           --barcelona-mobile-header-height: 40px !important;
           --barcelona-mobile-logged-out-header-height: 40px !important;
@@ -1484,8 +1484,26 @@
     });
   }
 
+  function runIdle(fn) {
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(fn, { timeout: 600 });
+    } else {
+      setTimeout(fn, 0);
+    }
+  }
+
   function sweep() {
     if (document.hidden || state.curtainActive || state.dimmed) return;
+    // Never cause synchronous DOM reflows while user is actively wheel-scrolling!
+    if (Date.now() - state.lastUserScrollAt < 550) {
+      if (!timer) {
+        timer = setTimeout(() => {
+          timer = null;
+          runIdle(sweep);
+        }, 450);
+      }
+      return;
+    }
     notifyUrlIfChanged();
     applyCompactCss();
     const host = location.hostname;
@@ -1551,8 +1569,8 @@
     if (timer) return;
     timer = setTimeout(() => {
       timer = null;
-      sweep();
-    }, 450);
+      runIdle(sweep);
+    }, 550);
   }
 
   // Apply saved volume once when a new <video>/<audio> starts playing, and sync two-way when user drags page slider!
