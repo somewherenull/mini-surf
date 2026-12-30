@@ -76,6 +76,14 @@ pub fn app_dir() -> PathBuf {
 }
 
 pub fn data_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let dir = PathBuf::from(appdata).join("mini-surf");
+            let _ = fs::create_dir_all(&dir);
+            return dir;
+        }
+    }
     let dir = app_dir().join("data");
     let _ = fs::create_dir_all(&dir);
     dir
